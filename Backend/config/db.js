@@ -1,4 +1,4 @@
-// database config
+// database config for PostgreSQL using pg module
 
 const { Pool } = require('pg');
 require('dotenv').config()

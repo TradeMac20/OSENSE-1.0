@@ -85,7 +85,7 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     button: {
-        backgroundColor: '#00ff88',
+        backgroundColor: '#00D084',
         paddingVertical: verticalScale(12),
         paddingHorizontal: scale(100),
         borderRadius: scale(8),
