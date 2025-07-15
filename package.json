@@ -52,6 +52,12 @@
     "react-native-vector-icons": "^10.2.0",
     "react-native-web": "^0.20.0"
   },
+  "overrides": {
+    "react-native": "0.79.4"
+  },
+  "resolutions": {
+    "react-native": "0.79.4"
+  },
   "devDependencies": {
     "@babel/core": "^7.20.0"
   },

@@ -57,7 +57,7 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Show current location on map."
+          "locationWhenInUsePermission": "Allow $(oSENSE) to use your location"
         }
       ],
       [
@@ -70,7 +70,15 @@
 
       ],
       [
-      "expo-build-properties"
+      "expo-build-properties",
+         {
+          "android": {
+            "compileSdkVersion": 34,
+            "targetSdkVersion": 34,
+            "buildToolsVersion": "34.0.0",
+            "kotlinVersion": "2.0.21"
+        }
+      }
       ]
     
         ]
