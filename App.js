@@ -30,9 +30,9 @@ const App = () => {
   return (
     <View style={{ flex: 1 }}>
       <StatusBar barStyle='dark-content' hidden={false} />
-      {/* <AuthForm type={screen} toggleScreen={toggleScreen} onSubmit={handleSubmit} /> */}
-      {/* <HomeScreen /> */}
-      <OpenStreetMapsComponent />
+      {/* <AuthForm type={screen} toggleScreen={toggleScreen} onSubmit={handleSubmit} />  */}
+      <HomeScreen />
+      {/* <OpenStreetMapsComponent /> */}
 
 
 
