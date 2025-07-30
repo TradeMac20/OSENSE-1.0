@@ -114,7 +114,7 @@ const ChangePasswordComponent = ({goBack}) => {
               setCurrentPassword('');
               setNewPassword('');
               setConfirmPassword('');
-              navigation.goBack();
+              goBack();
             },
           },
         ]

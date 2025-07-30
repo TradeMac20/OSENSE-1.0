@@ -1,4 +1,4 @@
-// homeScreen.js - Updated with modal-based search and simplified search handling
+// homeScreen.js - Updated with proper user data management
 import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
@@ -10,16 +10,20 @@ import {
   Dimensions,
   Modal,
   TouchableWithoutFeedback,
-  Keyboard
+  Keyboard,
+  Alert
 } from 'react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+//import OfflineMapScreen from '../renderMaps/BinMap';
+import OpenStreetMapComponent from '../renderMaps/OpenStreetMapViewer'
 
 import SideDrawer from './drawerContent'
 import AccountPage from './accountScreen';
 import SearchBar from './searchBar';
 import BottomSheet from './bottomSheetDrawer';
-import MapView from '../renderMaps/map';
+// import MapView from '../renderMaps/map';
 
 //Screens for AboutScreen
 import ChangePasswordComponent from './Taps/changePassword';
@@ -39,7 +43,16 @@ const DRAWER_WIDTH = SCREEN_WIDTH;
 const BOTTOM_SHEET_MIN_HEIGHT = 0.1 * SCREEN_HEIGHT;
 const BOTTOM_SHEET_MAX_HEIGHT = SCREEN_HEIGHT;
 
-const HomeScreen = () => {
+const HomeScreen = ({ onLogout, user: initialUser }) => {
+  // User data state
+  const [userData, setUserData] = useState(initialUser || {
+    username: 'User',
+    email: '',
+    role: 'consumer',
+    profileImage: null
+  });
+
+  // Other state variables
   const [sideDrawerVisible, setSideDrawerVisible] = useState(false);
   const [accountPageVisible, setAccountPageVisible] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -54,6 +67,84 @@ const HomeScreen = () => {
 
   // Reference for search input
   const searchInputRef = useRef(null);
+
+  // Load user data from storage on component mount
+  useEffect(() => {
+    loadUserData();
+  }, []);
+
+  // Update userData when initialUser prop changes
+  useEffect(() => {
+    if (initialUser) {
+      setUserData(prevData => ({
+        ...prevData,
+        ...initialUser
+      }));
+    }
+  }, [initialUser]);
+
+  // Load user data from AsyncStorage
+  const loadUserData = async () => {
+    try {
+      const storedUserData = await AsyncStorage.getItem('userData');
+      if (storedUserData) {
+        const parsedUserData = JSON.parse(storedUserData);
+        setUserData(prevData => ({
+          ...prevData,
+          ...parsedUserData
+        }));
+      }
+    } catch (error) {
+      console.error('Error loading user data:', error);
+    }
+  };
+
+  // Save user data to AsyncStorage
+  const saveUserData = async (newUserData) => {
+    try {
+      await AsyncStorage.setItem('userData', JSON.stringify(newUserData));
+    } catch (error) {
+      console.error('Error saving user data:', error);
+    }
+  };
+
+  // Handle profile image update
+  const handleProfileImageUpdate = async (imageUri, imageData) => {
+    try {
+      const updatedUserData = {
+        ...userData,
+        profileImage: imageUri
+      };
+      
+      setUserData(updatedUserData);
+      await saveUserData(updatedUserData);
+      
+      console.log('Profile image updated:', imageUri);
+      
+    } catch (error) {
+      console.error('Error updating profile image:', error);
+      Alert.alert('Error', 'Failed to update profile image');
+    }
+  };
+
+  // Update user data function (can be called from child components)
+  const updateUserData = async (updates) => {
+    try {
+      const updatedUserData = {
+        ...userData,
+        ...updates
+      };
+      
+      setUserData(updatedUserData);
+      await saveUserData(updatedUserData);
+      
+      console.log('User data updated:', updatedUserData);
+      
+    } catch (error) {
+      console.error('Error updating user data:', error);
+      Alert.alert('Error', 'Failed to update user data');
+    }
+  };
 
   // Effect to hide bottom sheet when menus are open or search is active
   useEffect(() => {
@@ -154,7 +245,7 @@ const HomeScreen = () => {
         console.log('Navigating to Help');
         break;
       case 'signOut':
-        handleSignOut();
+        handleSignOut('signOut');
         break;
       default:
         break;
@@ -189,12 +280,36 @@ const HomeScreen = () => {
     }
   };
 
-  // Handle sign out
-  const handleSignOut = () => {
-    // Add your sign out logic here
-    console.log('Signing out...');
-    setCurrentPage('login'); // or whatever your login page is called
-    // You might want to clear user data, tokens, etc.
+  // Handle sign out with confirmation
+  const handleSignOut = (action) => {
+    if (action === 'signOut') {
+      Alert.alert(
+        'Sign Out',
+        'Are you sure you want to sign out?',
+        [
+          {
+            text: 'Cancel',
+            style: 'cancel',
+          },
+          {
+            text: 'Sign Out',
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                // Clear user data and preferences
+                await AsyncStorage.multiRemove(['userData', 'userPreferences', 'tempData']);
+                console.log('Signing out...');
+                // Call the logout function passed from parent
+                onLogout();
+              } catch (error) {
+                console.error('Error during sign out:', error);
+                Alert.alert('Error', 'Failed to sign out. Please try again.');
+              }
+            },
+          },
+        ]
+      );
+    }
   };
 
   // Handle tapping outside to dismiss any open menus
@@ -217,26 +332,39 @@ const HomeScreen = () => {
       case 'ChangePasswordComponent':
         return (
           <Modal visible={true} transparent={false} animationType="slide">
-            <ChangePasswordComponent goBack={() => setCurrentPage('home')} />
+            <ChangePasswordComponent 
+              goBack={() => setCurrentPage('home')} 
+              userData={userData}
+              onUpdateUserData={updateUserData}
+            />
           </Modal>
         );
 
       case 'Transactions':
          return (
           <Modal visible={true} transparent={false} animationType="slide">
-            <Transactions goBack={() => setCurrentPage('home')} />
+            <Transactions 
+              goBack={() => setCurrentPage('home')} 
+              userData={userData}
+            />
           </Modal>
         );
       case 'Notifications':
          return (
           <Modal visible={true} transparent={false} animationType="slide">
-            <Notifications goBack={() => setCurrentPage('home')} />
+            <Notifications 
+              goBack={() => setCurrentPage('home')} 
+              userData={userData}
+            />
           </Modal>
         );
       case 'Help':
         return (
           <Modal visible={true} transparent={false} animationType="slide">
-            <Help goBack={() => setCurrentPage('home')} />
+            <Help 
+              goBack={() => setCurrentPage('home')} 
+              userData={userData}
+            />
           </Modal>
         );
       default:
@@ -250,13 +378,19 @@ const HomeScreen = () => {
       case 'RegisterBin': 
         return (
           <Modal visible={true} transparent={false} animationType="slide">
-            <RegisterBin goBack={() => setCurrentPage('home')} />
+            <RegisterBin 
+              goBack={() => setCurrentPage('home')} 
+              userData={userData}
+            />
           </Modal>
         );
       case 'PayBill': 
         return (
           <Modal visible={true} transparent={false} animationType="slide">
-            <PayBill goBack={() => setCurrentPage('home')} />
+            <PayBill 
+              goBack={() => setCurrentPage('home')} 
+              userData={userData}
+            />
           </Modal>
         );
       case 'AboutScreen': 
@@ -268,7 +402,11 @@ const HomeScreen = () => {
       case 'SettingsComponent':
         return (
           <Modal visible={true} transparent={false} animationType="slide">
-            <SettingsComponent goBack={() => setCurrentPage('home')} />
+            <SettingsComponent 
+              goBack={() => setCurrentPage('home')} 
+              userData={userData}
+              onUpdateUserData={updateUserData}
+            />
           </Modal>
         );
       default:
@@ -313,7 +451,7 @@ const HomeScreen = () => {
 
           {/* Map Area */}
           <View style={styles.mapContainer}>
-            <MapView />
+            <OpenStreetMapComponent />
           </View>
         </View>
       </TouchableWithoutFeedback>
@@ -324,6 +462,7 @@ const HomeScreen = () => {
         animatedValue={sideDrawerAnim}
         onClose={toggleSideDrawer}
         onNavigate={handleMenuNavigation}
+        userData={userData}
       />
 
       {/* Account Page */}
@@ -332,6 +471,9 @@ const HomeScreen = () => {
         animatedValue={accountPageAnim}
         onClose={toggleAccountPage}
         onNavigate={handleAccountNavigation}
+        handleOptionPress={handleAccountNavigation}
+        user={userData}
+        onProfileImageUpdate={handleProfileImageUpdate}
       />
 
       {/* Bottom Sheet */}

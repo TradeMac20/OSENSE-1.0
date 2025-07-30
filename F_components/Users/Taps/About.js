@@ -190,6 +190,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
+    flex: 1,
     paddingBottom: verticalScale(32),
   },
   appSection: {

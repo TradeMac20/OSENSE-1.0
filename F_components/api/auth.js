@@ -14,15 +14,14 @@ const authApi = axios.create({
 
 export const register = async (userData) => { // userData should contain {uid, username, email, role}
   try {
-    const response = await authApi.post('/api/auth/signup', userData); 
+    const response = await authApi.post('/api/auth/register', userData); 
     return response.data;
   } catch (error) {
     console.error('Error during registration:', error.response?.data || error.message);
-    throw error;
+    //throw error;
   }
 };
 
-// This function now expects the Firebase ID Token.
 // It will send it to your backend's /api/auth/login endpoint for verification.
 export const login = async (idToken) => { // Expects an ID token, not {email, password}
   try {
@@ -30,6 +29,6 @@ export const login = async (idToken) => { // Expects an ID token, not {email, pa
     return response.data;
   } catch (error) {
     console.error('Error during login:', error.response?.data || error.message);
-    throw error;
+    //throw error;
   }
 };

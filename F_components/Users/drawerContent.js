@@ -6,7 +6,8 @@ import {
   TouchableOpacity,
   Animated,
   Dimensions,
-  ScrollView
+  ScrollView,
+  SafeAreaView
 } from 'react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
@@ -42,6 +43,7 @@ const SideDrawer = ({ visible, animatedValue, onClose, onNavigate }) => {
         },
       ]}
     >
+      <SafeAreaView style={styles.container}>
       <View style={styles.drawerHeader}>
         <Text style={styles.drawerTitle}>Menu</Text>
         <TouchableOpacity onPress={onClose} style={styles.closeButton}>
@@ -75,11 +77,18 @@ const SideDrawer = ({ visible, animatedValue, onClose, onNavigate }) => {
           </View>
         </View>
       </ScrollView>
+      </SafeAreaView>
     </Animated.View>
+    
   );
 };
 
 const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#fffff0',
+    marginTop: verticalScale(8)
+  },
   sideDrawer: {
     position: 'absolute',
     left: 0,

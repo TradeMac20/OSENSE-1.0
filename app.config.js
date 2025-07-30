@@ -2,21 +2,21 @@ import 'dotenv/config';
 
 export default {
   expo: {
-    name: "binApp",
+    name: "ONT",
     slug: "binApp",
     version: "1.0.0",
     orientation: "portrait",
-    icon: "./assets/icon.png",
+    icon: "./assets/ONT.png",
     userInterfaceStyle: "light",
     newArchEnabled: false,
     splash: {
-      image: "./assets/splash-icon.png",
+      image: "./assets/ONT_1.png",
       resizeMode: "contain",
-      backgroundColor: "#ffffff"
+      backgroundColor: "#fffff0"
     },
     ios: {
       supportsTablet: true,
-      googleServicesFile: "./GoogleService-Info.plist",
+      //googleServicesFile: "./GoogleService-Info.plist",
       bundleIdentifier: "oSense",
       config: {
         googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY
@@ -24,7 +24,7 @@ export default {
     },
     android: {
       adaptiveIcon: {
-        foregroundImage: "./assets/adaptive-icon.png",
+        foregroundImage: "./assets/ONT.png",
         backgroundColor: "#ffffff"
       },
       edgeToEdgeEnabled: true,
@@ -34,7 +34,18 @@ export default {
         googleMaps: {
           apiKey: process.env.GOOGLE_MAPS_API_KEY
         }
-      }
+      },
+      permissions: [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "POST_NOTIFICATIONS",
+        "FOREGROUND_SERVICE",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+      ],
     },
     web: {
       favicon: "./assets/favicon.png"
@@ -59,7 +70,7 @@ export default {
        [
         "@rnmapbox/maps",
         {
-          "RNMapboxMapsDownloadToken": process.env.MAPBOX_DOWNLOAD_TOKEN
+          "RNMapboxMapsDownloadToken": process.env.MAPBOX_DOWNLOAD_TOKEN        
         }
       ],
       [
