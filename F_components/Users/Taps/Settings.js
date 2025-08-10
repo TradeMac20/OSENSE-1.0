@@ -223,7 +223,7 @@ const SettingsComponent = ({goBack}) => {
           title: 'App Version',
           icon: 'info',
           type: 'info',
-          value: '1.0.0',
+          value: '1.0.0 ',
         },
         {
           id: 'reset-settings',
@@ -303,29 +303,33 @@ const SettingsComponent = ({goBack}) => {
   };
 
   return (
-    <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      <StatusBar 
-        backgroundColor={theme.headerBackground} 
-        barStyle={'dark-content'} 
-      />
-      
-      {/* Header */}
-      <View style={[styles.header, { backgroundColor: theme.headerBackground }]}>
-        <TouchableOpacity onPress={handleBackPress} style={styles.backButton}>
-          <Icon name="arrow-back" size={moderateScale(24)} color="#ffffff" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Settings</Text>
-        <View style={styles.headerSpacer} />
-      </View>
+    <View style={[styles.container, { backgroundColor: theme.background }]}>
+      <SafeAreaView style={styles.safeArea}>
+        <StatusBar 
+          backgroundColor={theme.headerBackground} 
+          barStyle={'dark-content'} 
+        />
+        
+        {/* Header */}
+        <View style={[styles.header, { backgroundColor: theme.headerBackground }]}>
+          <TouchableOpacity onPress={handleBackPress} style={styles.backButton}>
+            <Icon name="arrow-back" size={moderateScale(24)} color="#ffffff" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Settings</Text>
+          <View style={styles.headerSpacer} />
+        </View>
 
-      <ScrollView 
-        style={styles.scrollView}
-        contentContainerStyle={[
-          styles.scrollContent,
-          isLandscape && styles.scrollContentLandscape
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
+        <ScrollView 
+          key="settings-scroll"
+          style={styles.scrollContainer}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          scrollEnabled={true}
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled={false}
+          bounces={true}
+          overScrollMode="auto"
+        >
         {settingsItems.map((section) => (
           <View key={section.id} style={styles.section}>
             <Text style={[styles.sectionHeader, { color: theme.sectionHeaderText }]}>
@@ -336,13 +340,17 @@ const SettingsComponent = ({goBack}) => {
             </View>
           </View>
         ))}
-      </ScrollView>
-    </SafeAreaView>
+        </ScrollView>
+      </SafeAreaView>
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
   container: {
+    flex: 1,
+  },
+  safeArea: {
     flex: 1,
   },
   header: {
@@ -368,14 +376,15 @@ const styles = StyleSheet.create({
   headerSpacer: {
     width: scale(28),
   },
-  scrollView: {
+  scrollContainer: {
     flex: 1,
+    zIndex: 1,
   },
   scrollContent: {
     paddingVertical: verticalScale(20),
-  },
-  scrollContentLandscape: {
-    paddingHorizontal: scale(50),
+    paddingBottom: verticalScale(50),
+    minHeight: '110%',
+    flexGrow: 1,
   },
   section: {
     marginBottom: verticalScale(30),

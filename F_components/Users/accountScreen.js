@@ -12,20 +12,59 @@ import {
   PermissionsAndroid,
   Platform,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 import { launchImageLibrary, launchCamera } from 'react-native-image-picker';
+import { useAuth } from '../../AuthContext'; // Adjust path as needed
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
 const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOptionPress, user, onProfileImageUpdate }) => {
   const [profileImage, setProfileImage] = useState(null);
+  
+  // Get user data from AuthContext as fallback
+  const { user: contextUser } = useAuth();
+  
+  // Use props user first, then context user
+  const currentUser = user || contextUser;
 
-  // Update profile image when user prop changes
+  // Load profile image from AsyncStorage on component mount
   useEffect(() => {
-    setProfileImage(user?.profileImage || null);
-  }, [user?.profileImage]);
+    loadProfileImage();
+  }, []);
+
+  // Simple effect to update profile image
+  useEffect(() => {
+    if (currentUser?.profileImage) {
+      setProfileImage(currentUser.profileImage);
+    }
+  }, [currentUser?.profileImage]);
+
+  // Load profile image from AsyncStorage
+  const loadProfileImage = async () => {
+    try {
+      const userId = currentUser?.id || currentUser?.uid || currentUser?._id || 'user';
+      const savedImage = await AsyncStorage.getItem(`profile_image_${userId}`);
+      if (savedImage) {
+        setProfileImage(savedImage);
+      }
+    } catch (error) {
+      console.warn('Error loading profile image from AsyncStorage:', error);
+    }
+  };
+
+  // Save profile image to AsyncStorage
+  const saveProfileImage = async (imageUri) => {
+    try {
+      const userId = currentUser?.id || currentUser?.uid || currentUser?._id || 'user';
+      await AsyncStorage.setItem(`profile_image_${userId}`, imageUri);
+      console.log('Profile image saved to AsyncStorage');
+    } catch (error) {
+      console.warn('Error saving profile image to AsyncStorage:', error);
+    }
+  };
 
   // Function to get role display information
   const getRoleInfo = (role) => {
@@ -34,25 +73,34 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
         return {
           icon: 'account-circle',
           label: 'Consumer',
-  
+      
         };
       case 'collector':
         return {
           icon: 'account-hard-hat',
           label: 'Waste Collector',
+      
+        };
+      case 'admin':
+        return {
+          icon: 'account-star',
+          label: 'Administrator',
+
         };
       default:
         return {
           icon: 'account',
-          label: 'User'
+          label: 'User',
+
         };
     }
   };
 
-  // Get user information with fallbacks
-  const userName = user?.username || user?.displayName || 'User';
-  const userEmail = user?.email || '';
-  const roleInfo = getRoleInfo(user?.role);
+  // Simple user info extraction
+  const userName = currentUser?.username || currentUser?.displayName || currentUser?.name || 'User';
+  const userEmail = currentUser?.email || '';
+  const userRole = currentUser?.role || 'consumer';
+  const roleInfo = getRoleInfo(userRole);
 
   // Request camera permission for Android
   const requestCameraPermission = async () => {
@@ -114,7 +162,7 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
       if (response.assets && response.assets[0]) {
         const imageUri = response.assets[0].uri;
         setProfileImage(imageUri);
-        // Call callback to update parent component if needed
+        saveProfileImage(imageUri);
         if (onProfileImageUpdate) {
           onProfileImageUpdate(imageUri, response.assets[0]);
         }
@@ -139,7 +187,7 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
       if (response.assets && response.assets[0]) {
         const imageUri = response.assets[0].uri;
         setProfileImage(imageUri);
-        // Call callback to update parent component if needed
+        saveProfileImage(imageUri);
         if (onProfileImageUpdate) {
           onProfileImageUpdate(imageUri, response.assets[0]);
         }
@@ -150,7 +198,7 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
   const accountOptions = [
     { icon: 'lock', label: 'Change Password', color: '#333', action: 'changePassword' },
     { icon: 'payment', label: 'Transactions', color: '#333', action: 'transactions' },
-    { icon: 'notifications', label: 'Notifications', color: '#333', action: 'notifications' },
+  
     { icon: 'help', label: 'Help & Support', color: '#333', action: 'help' },
     { icon: 'logout', label: 'Sign Out', color: '#f44336', action: 'signOut' },
   ];
@@ -158,6 +206,32 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
   // Don't render if not visible
   if (!visible) {
     return null;
+  }
+
+  // Show simple loading state if no user data
+  if (!currentUser) {
+    return (
+      <Animated.View
+        style={[
+          styles.accountPage,
+          {
+            transform: [{ translateX: animatedValue }],
+          },
+        ]}
+      >
+        <View style={styles.accountHeader}>
+          <TouchableOpacity onPress={onClose} style={styles.backButton}>
+            <Icon name="arrow-back" size={moderateScale(24)} color="white" />
+          </TouchableOpacity>
+          <Text style={styles.accountTitle}>Account</Text>
+        </View>
+        
+        <View style={styles.loadingContainer}>
+          <Icon name="person-outline" size={moderateScale(48)} color="#ccc" />
+          <Text style={styles.loadingText}>Loading user data...</Text>
+        </View>
+      </Animated.View>
+    );
   }
 
   return (
@@ -188,10 +262,7 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
                 <Image 
                   source={{ uri: profileImage }} 
                   style={styles.profileImage}
-                  onError={(error) => {
-                    console.warn('Image load error:', error);
-                    setProfileImage(null);
-                  }}
+                  onError={() => setProfileImage(null)}
                 />
               ) : (
                 <Icon name="person" size={moderateScale(40)} color="white" />
@@ -202,32 +273,29 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
             </View>
           </TouchableOpacity>
           
-          {/* Dynamic user name */}
           <Text style={styles.profileName}>{userName}</Text>
           
-          {/* User email if different from name */}
           {userEmail && userEmail !== userName && (
             <Text style={styles.profileEmail}>{userEmail}</Text>
           )}
           
-          {/* Dynamic role display */}
           <View style={styles.profileRoleContainer}>
             <MaterialCommunityIcons 
               name={roleInfo.icon} 
               size={moderateScale(20)} 
-              color={'#00D084'}
+              color={'#00C853'}
             />
             <Text style={styles.profileRole}>{roleInfo.label}</Text>
           </View>
           
-          {/* Optional role description */}
           <Text style={styles.profileRoleDescription}>{roleInfo.description}</Text>
+        
         </View>
         
         <View style={styles.accountOptions}>
           {accountOptions.map((option, index) => (
             <TouchableOpacity 
-              key={`${option.action}-${index}`} // Better key
+              key={`${option.action}-${index}`}
               style={styles.accountOption} 
               onPress={() => {
                 if (handleOptionPress && typeof handleOptionPress === 'function') {
@@ -247,7 +315,6 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
           ))}
         </View>
         
-        {/* Bottom padding for better scrolling experience */}
         <View style={styles.bottomPadding} />
       </ScrollView>
     </Animated.View>
@@ -257,37 +324,52 @@ const AccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOption
 const styles = StyleSheet.create({
   accountPage: {
     position: 'absolute',
-    right: 0,
     top: 0,
+    left: 0,
+    right: 0,
     bottom: 0,
     width: SCREEN_WIDTH,
-    backgroundColor: 'white',
-    elevation: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: -2, height: 0 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
+    backgroundColor: '#f8f9fa',
     zIndex: 1000,
   },
   accountHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(16),
-    paddingVertical: verticalScale(14),
-    paddingTop: verticalScale(40), // Increased for status bar
+    paddingBottom: verticalScale(16),
+    paddingTop: verticalScale(50),
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 3.84,
   },
   backButton: {
     padding: scale(8),
     marginRight: scale(8),
   },
   accountTitle: {
-    fontSize: moderateScale(18),
-    fontWeight: 'bold',
     color: 'white',
+    fontSize: moderateScale(20),
+    fontWeight: 'bold',
+    flex: 1,
   },
   accountContent: {
     flex: 1,
+    paddingHorizontal: scale(16),
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: scale(32),
+  },
+  loadingText: {
+    fontSize: moderateScale(16),
+    color: '#666',
+    textAlign: 'center',
+    marginTop: verticalScale(16),
   },
   profileSection: {
     alignItems: 'center',
@@ -303,7 +385,7 @@ const styles = StyleSheet.create({
     width: scale(80),
     height: scale(80),
     borderRadius: scale(40),
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     justifyContent: 'center',
     alignItems: 'center',
     overflow: 'hidden',
@@ -320,7 +402,7 @@ const styles = StyleSheet.create({
     width: scale(28),
     height: scale(28),
     borderRadius: scale(14),
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 2,
@@ -351,9 +433,9 @@ const styles = StyleSheet.create({
   },
   profileRole: {
     fontSize: moderateScale(16),
-    color: '#00D084',
+    color: '#00C853',
     fontWeight: 'bold',
-    marginLeft: scale(8),
+    marginLeft: scale(4),
     textAlign: 'center',
   },
   profileRoleDescription: {
@@ -361,6 +443,17 @@ const styles = StyleSheet.create({
     color: '#999',
     textAlign: 'center',
     fontStyle: 'italic',
+    marginBottom: verticalScale(8),
+  },
+  profileStatusContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: verticalScale(4),
+  },
+  profileStatus: {
+    fontSize: moderateScale(12),
+    marginLeft: scale(4),
+    fontWeight: '500',
   },
   accountOptions: {
     paddingTop: verticalScale(16),

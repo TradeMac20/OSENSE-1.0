@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const DRAWER_WIDTH = SCREEN_WIDTH * 0.75;
@@ -43,13 +44,17 @@ const SideDrawer = ({ visible, animatedValue, onClose, onNavigate }) => {
         },
       ]}
     >
-      <SafeAreaView style={styles.container}>
+
       <View style={styles.drawerHeader}>
-        <Text style={styles.drawerTitle}>Menu</Text>
+        <View style={styles.headerContent}>
+          <MaterialCommunityIcons name="account" size={moderateScale(24)} color="white" style={styles.headerIcon} />
+          <Text style={styles.drawerTitle}>User Menu</Text>
+        </View>
         <TouchableOpacity onPress={onClose} style={styles.closeButton}>
           <Icon name="close" size={moderateScale(24)} color="white" />
         </TouchableOpacity>
       </View>
+
       
       <ScrollView style={styles.scrollContainer}>
         <View style={styles.drawerContent}>
@@ -73,22 +78,16 @@ const SideDrawer = ({ visible, animatedValue, onClose, onNavigate }) => {
           <View style={styles.footerDivider} />
           <View style={styles.appInfo}>
             <Text style={styles.appName}>oSense Tracker</Text>
-            <Text style={styles.appVersion}>Version 1.0.0</Text>
+            <Text style={styles.appVersion}> Version 1.0.0 </Text>
           </View>
         </View>
       </ScrollView>
-      </SafeAreaView>
     </Animated.View>
     
   );
 };
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fffff0',
-    marginTop: verticalScale(8)
-  },
   sideDrawer: {
     position: 'absolute',
     left: 0,
@@ -104,13 +103,21 @@ const styles = StyleSheet.create({
     zIndex: 1000,
   },
   drawerHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      backgroundColor: '#00C853',
+      paddingHorizontal: scale(16),
+      paddingVertical: verticalScale(14),
+      paddingTop: verticalScale(40), 
+    },
+  headerContent: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#00D084',
-    paddingHorizontal: scale(16),
-    paddingVertical: verticalScale(14),
-    paddingTop: verticalScale(30), 
+    flex: 1,
+  },
+   headerIcon: {
+    marginRight: scale(8),
   },
   drawerTitle: {
     fontSize: moderateScale(18),
@@ -161,7 +168,7 @@ const styles = StyleSheet.create({
   appName: {
     fontSize: moderateScale(14),
     fontWeight: '600',
-    color: '#00D084',
+    color: '#00C853',
     marginBottom: verticalScale(4),
   },
   appVersion: {

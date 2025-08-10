@@ -324,7 +324,7 @@ const Transactions = ({ goBack }) => {
       case 'penalty':
         return 'warning';
       case 'credit':
-        return 'add_circle';
+        return 'add-circle';
       default:
         return 'info';
     }

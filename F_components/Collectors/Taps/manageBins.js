@@ -150,7 +150,7 @@ const ManageBins = ({ goBack }) => {
     switch (status) {
       case 'full': return '#ff4444';
       case 'half-full': return '#ff8800';
-      case 'low': return '#00D084';
+      case 'low': return '#00C853';
       default: return '#666';
     }
   };
@@ -228,7 +228,7 @@ const ManageBins = ({ goBack }) => {
             <Icon 
               name={getBinTypeIcon(item.binType)} 
               size={moderateScale(20)} 
-              color="#00D084" 
+              color="#00C853" 
             />
             <Text style={styles.binLocation}>{item.location}</Text>
             <View style={[styles.statusBadge, { backgroundColor: getStatusColor(item.status) }]}>
@@ -240,7 +240,7 @@ const ManageBins = ({ goBack }) => {
         <Switch
           value={item.isActive}
           onValueChange={(newValue) => handleToggleBinStatus(item.id, newValue)}
-          trackColor={{ false: '#ccc', true: '#00D084' }}
+          trackColor={{ false: '#ccc', true: '#00C853' }}
           thumbColor={item.isActive ? '#fff' : '#f4f3f4'}
         />
       </View>
@@ -282,7 +282,7 @@ const ManageBins = ({ goBack }) => {
           style={styles.actionButton}
           onPress={() => handleEditBin(item)}
         >
-          <Icon name="edit" size={moderateScale(18)} color="#00D084" />
+          <Icon name="edit" size={moderateScale(18)} color="#00C853" />
           <Text style={styles.actionButtonText}>Edit</Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -315,7 +315,7 @@ const ManageBins = ({ goBack }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#00D084" />
+      <StatusBar barStyle="light-content" backgroundColor="#00C853" />
       
       {/* Header */}
       <View style={styles.header}>
@@ -450,7 +450,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(16),
     paddingVertical: verticalScale(12),
     elevation: 4,
@@ -503,7 +503,7 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   activeFilterButton: {
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
   },
   filterButtonText: {
     fontSize: moderateScale(12),
@@ -619,7 +619,7 @@ const styles = StyleSheet.create({
   },
   actionButtonText: {
     fontSize: moderateScale(12),
-    color: '#00D084',
+    color: '#00C853',
     marginLeft: scale(4),
     fontWeight: '500',
   },
@@ -706,7 +706,7 @@ const styles = StyleSheet.create({
     paddingVertical: verticalScale(12),
     marginLeft: scale(8),
     borderRadius: moderateScale(8),
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     alignItems: 'center',
   },
   saveButtonText: {

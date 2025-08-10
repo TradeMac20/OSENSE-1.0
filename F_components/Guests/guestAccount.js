@@ -17,8 +17,8 @@ const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const GuestAccountPage = ({ visible, animatedValue, onClose, onNavigate, handleOptionPress }) => {
   // Auth options for guests
   const authOptions = [
-    { icon: 'login', label: 'Sign In', color: '#00D084', action: 'login', type: 'auth' },
-    { icon: 'person-add', label: 'Create Account', color: '#00D084', action: 'signup', type: 'auth' },
+    { icon: 'login', label: 'Sign In', color: '#00C853', action: 'login', type: 'auth' },
+    { icon: 'person-add', label: 'Create Account', color: '#00C853', action: 'signup', type: 'auth' },
   ];
 
   // Limited options available to guests
@@ -171,7 +171,7 @@ const styles = StyleSheet.create({
   accountHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(16),
     paddingVertical: verticalScale(14),
     paddingTop: verticalScale(30), 
@@ -234,7 +234,7 @@ const styles = StyleSheet.create({
     borderRadius: moderateScale(8),
     marginHorizontal: scale(20),
     borderLeftWidth: 4,
-    borderLeftColor: '#00D084',
+    borderLeftColor: '#00C853',
   },
   signupPromptText: {
     fontSize: moderateScale(13),
@@ -269,7 +269,7 @@ const styles = StyleSheet.create({
   authOption: {
     backgroundColor: '#f8fff8',
     borderLeftWidth: 4,
-    borderLeftColor: '#00D084',
+    borderLeftColor: '#00C853',
   },
   disabledOption: {
     opacity: 0.6,

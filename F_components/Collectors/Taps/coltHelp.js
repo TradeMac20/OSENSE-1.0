@@ -293,7 +293,78 @@ const CollectorHelp = ({ goBack }) => {
     </TouchableOpacity>
   );
 
-  const styles = StyleSheet.create({
+  
+
+  return (
+    <View style={styles.container}>
+      <View style={styles.content}>
+        <View style={styles.header}>
+          <TouchableOpacity 
+            style={styles.backButton}
+            onPress={() => goBack()}
+          >
+            <Icon name="arrow-back" size={moderateScale(28)} color="#333" />
+          </TouchableOpacity>
+          <Text style={styles.title}>Collector Support</Text>
+        </View>
+
+        <View style={styles.tabContainer}>
+          <TouchableOpacity
+            style={[styles.tabButton, activeTab === 'faq' && styles.tabButtonActive]}
+            onPress={() => setActiveTab('faq')}
+          >
+            <Text style={[styles.tabText, activeTab === 'faq' && styles.tabTextActive]}>
+              FAQ
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tabButton, activeTab === 'contact' && styles.tabButtonActive]}
+            onPress={() => setActiveTab('contact')}
+          >
+            <Text style={[styles.tabText, activeTab === 'contact' && styles.tabTextActive]}>
+              Contact
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.tabButton, activeTab === 'guides' && styles.tabButtonActive]}
+            onPress={() => setActiveTab('guides')}
+          >
+            <Text style={[styles.tabText, activeTab === 'guides' && styles.tabTextActive]}>
+              Guides
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {activeTab === 'faq' && (
+          <FlatList
+            data={faqData}
+            renderItem={renderFAQItem}
+            keyExtractor={(item) => item.id.toString()}
+            showsVerticalScrollIndicator={false}
+          />
+        )}
+
+        {activeTab === 'contact' && (
+          <FlatList
+            data={contactOptions}
+            renderItem={renderContactOption}
+            keyExtractor={(item) => item.id.toString()}
+            showsVerticalScrollIndicator={false}
+          />
+        )}
+
+        {activeTab === 'guides' && (
+          <FlatList
+            data={guideData}
+            renderItem={renderGuideItem}
+            keyExtractor={(item) => item.id.toString()}
+            showsVerticalScrollIndicator={false}
+          />
+        )}
+      </View>
+    </View>
+  );
+};const styles = StyleSheet.create({
     container: {
       flex: 1,
       backgroundColor: '#f5f5f5',
@@ -450,75 +521,6 @@ const CollectorHelp = ({ goBack }) => {
     },
   });
 
-  return (
-    <View style={styles.container}>
-      <View style={styles.content}>
-        <View style={styles.header}>
-          <TouchableOpacity 
-            style={styles.backButton}
-            onPress={() => goBack()}
-          >
-            <Icon name="arrow-back" size={moderateScale(28)} color="#333" />
-          </TouchableOpacity>
-          <Text style={styles.title}>Collector Support</Text>
-        </View>
 
-        <View style={styles.tabContainer}>
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'faq' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('faq')}
-          >
-            <Text style={[styles.tabText, activeTab === 'faq' && styles.tabTextActive]}>
-              FAQ
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'contact' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('contact')}
-          >
-            <Text style={[styles.tabText, activeTab === 'contact' && styles.tabTextActive]}>
-              Contact
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.tabButton, activeTab === 'guides' && styles.tabButtonActive]}
-            onPress={() => setActiveTab('guides')}
-          >
-            <Text style={[styles.tabText, activeTab === 'guides' && styles.tabTextActive]}>
-              Guides
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {activeTab === 'faq' && (
-          <FlatList
-            data={faqData}
-            renderItem={renderFAQItem}
-            keyExtractor={(item) => item.id.toString()}
-            showsVerticalScrollIndicator={false}
-          />
-        )}
-
-        {activeTab === 'contact' && (
-          <FlatList
-            data={contactOptions}
-            renderItem={renderContactOption}
-            keyExtractor={(item) => item.id.toString()}
-            showsVerticalScrollIndicator={false}
-          />
-        )}
-
-        {activeTab === 'guides' && (
-          <FlatList
-            data={guideData}
-            renderItem={renderGuideItem}
-            keyExtractor={(item) => item.id.toString()}
-            showsVerticalScrollIndicator={false}
-          />
-        )}
-      </View>
-    </View>
-  );
-};
 
 export default CollectorHelp;

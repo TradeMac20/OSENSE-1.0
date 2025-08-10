@@ -31,27 +31,10 @@ const GuestHome = ({ onShowAuth, onAuthSuccess }) => {
     }
   };
 
-  // Handle direct access (skip intro) - optional feature
-  const handleSkipIntro = () => {
-    // Just go directly to login
-    if (onShowAuth) {
-      onShowAuth('login');
-    }
-  };
-
   // Main guest home screen
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar barStyle="dark-content" backgroundColor="#fffff0" hidden />
-      
-      {/* Optional skip button for power users */}
-      <TouchableOpacity 
-        style={styles.skipButton} 
-        onPress={handleSkipIntro}
-        activeOpacity={0.7}
-      >
-        <Text style={styles.skipText}>Skip Intro</Text>
-      </TouchableOpacity>
       
       <ScrollView 
         contentContainerStyle={styles.scrollContainer}
@@ -82,7 +65,7 @@ const GuestHome = ({ onShowAuth, onAuthSuccess }) => {
               <MaterialCommunityIcons 
                 name="truck-delivery" 
                 size={moderateScale(32)} 
-                color="#00D084" 
+                color="#00C853" 
               />
               <Text style={styles.featureTitle}>Smart Collection</Text>
               <Text style={styles.featureDescription}>
@@ -94,7 +77,7 @@ const GuestHome = ({ onShowAuth, onAuthSuccess }) => {
               <MaterialCommunityIcons 
                 name="recycle" 
                 size={moderateScale(32)} 
-                color="#00D084" 
+                color="#00C853" 
               />
               <Text style={styles.featureTitle}>Eco-Friendly</Text>
               <Text style={styles.featureDescription}>
@@ -106,7 +89,7 @@ const GuestHome = ({ onShowAuth, onAuthSuccess }) => {
               <MaterialCommunityIcons 
                 name="map-marker-check" 
                 size={moderateScale(32)} 
-                color="#00D084" 
+                color="#00C853" 
               />
               <Text style={styles.featureTitle}>Location-Based</Text>
               <Text style={styles.featureDescription}>
@@ -179,26 +162,6 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#fffff0',
   },
-  skipButton: {
-    position: 'absolute',
-    top: verticalScale(50),
-    right: scale(20),
-    zIndex: 1000,
-    paddingHorizontal: scale(16),
-    paddingVertical: scale(8),
-    backgroundColor: 'rgba(255, 255, 255, 0.9)',
-    borderRadius: scale(20),
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-  },
-  skipText: {
-    fontSize: moderateScale(14),
-    color: '#00D084',
-    fontWeight: '600',
-  },
   scrollContainer: {
     flexGrow: 1,
     paddingBottom: verticalScale(30),
@@ -206,7 +169,7 @@ const styles = StyleSheet.create({
   header: {
     alignItems: 'center',
     paddingHorizontal: scale(20),
-    paddingTop: verticalScale(20),
+    paddingTop: verticalScale(60), 
     paddingBottom: verticalScale(30),
   },
   logoContainer: {
@@ -313,14 +276,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   loginButton: {
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingVertical: verticalScale(16),
     paddingHorizontal: scale(60),
     borderRadius: moderateScale(25),
     marginBottom: verticalScale(16),
     minWidth: scale(200),
     elevation: 3,
-    shadowColor: '#00D084',
+    shadowColor: '#00C853',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
@@ -337,7 +300,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: scale(60),
     borderRadius: moderateScale(25),
     borderWidth: 2,
-    borderColor: '#00D084',
+    borderColor: '#00C853',
     marginBottom: verticalScale(20),
     minWidth: scale(200),
     elevation: 2,
@@ -347,7 +310,7 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
   },
   signupButtonText: {
-    color: '#00D084',
+    color: '#00C853',
     fontSize: moderateScale(18),
     fontWeight: 'bold',
     textAlign: 'center',

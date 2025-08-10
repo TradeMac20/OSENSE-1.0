@@ -3,7 +3,7 @@ import { Modal, Text, View, StyleSheet, TouchableOpacity, StatusBar } from 'reac
 import { FontAwesome5, MaterialIcons } from '@expo/vector-icons';
 import { scale, verticalScale } from 'react-native-size-matters';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import GuestHome from '../Guests/guestHome';
+
 
 const WelcomeModal = ({ visible, onClose }) => {
     const [currentPage, setCurrentPage] = useState('start');
@@ -23,34 +23,21 @@ const WelcomeModal = ({ visible, onClose }) => {
         }
     };
 
-    const handleGuest = async () => {
-        console.log('Next button pressed');
-        setCurrentPage('nextPage');
-        console.log('Current page: nextPage');
-        await markAsSeen();
-    };
 
     const handleContinue = async () => {
-        console.log('Continue as guest pressed');
+        console.log('Navigating to Authform');
         await markAsSeen();
         onClose();
     };
 
-    // If we're on the next page, render GuestHome
-    if (currentPage !== 'start') {
-        return (
-            <Modal visible={visible} animationType='slide' presentationStyle='pageSheet'>
-                <GuestHome onAuthSuccess={handleAuthSuccess} />
-            </Modal>
-        );
-    }
+
 
     // Default welcome screen
     return (
         <Modal visible={visible} animationType='slide' presentationStyle='pageSheet'>
             <View style={styles.overlay}>
                 <StatusBar barStyle={"light-content"} />
-                <FontAwesome5 name="recycle" size={60} color="#00D084" />
+                <FontAwesome5 name="recycle" size={60} color="#00C853" />
                 <Text style={styles.title}>Welcome to the oSENSE APP</Text>
                 <Text style={styles.subtitle}>
                     Smart waste management solutions for efficient collection and environmental sustainability
@@ -58,25 +45,21 @@ const WelcomeModal = ({ visible, onClose }) => {
 
                 <View style={styles.features}>
                     <View style={styles.featureItem}>
-                        <MaterialIcons name="route" size={24} color={"#00D084"} />
+                        <MaterialIcons name="route" size={24} color={"#00C853"} />
                         <Text style={styles.featureText}>Smart Routing</Text>
                     </View>
                     <View style={styles.featureItem}>
-                        <MaterialIcons name="monitor" size={24} color={"#00D084"} />
+                        <MaterialIcons name="monitor" size={24} color={"#00C853"} />
                         <Text style={styles.featureText}>Real-time Monitoring</Text>
                     </View>
                     <View style={styles.featureItem}>
-                        <FontAwesome5 name="leaf" size={24} color={"#00D084"} />
+                        <FontAwesome5 name="leaf" size={24} color={"#00C853"} />
                         <Text style={styles.featureText}>Eco-friendly</Text>
                     </View>
                 </View>
 
                 <TouchableOpacity style={styles.button} onPress={handleContinue}>
                     <Text style={styles.buttonText}>Get Started</Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity onPress={handleGuest}>
-                    <Text style={styles.guestText}>Continue as Guest</Text>
                 </TouchableOpacity>
             </View>
         </Modal>
@@ -121,16 +104,11 @@ const styles = StyleSheet.create({
         textAlign: 'center',
     },
     button: {
-        backgroundColor: '#00D084',
+        backgroundColor: '#00C853',
         paddingVertical: verticalScale(12),
         paddingHorizontal: scale(100),
         borderRadius: scale(8),
         marginBottom: verticalScale(10),
-    },
-    guestText: {
-        color: '#888',
-        textDecorationLine: 'underline',
-        fontSize: scale(14)
     },
     buttonText: {
         color: '#000',

@@ -16,14 +16,13 @@ import {
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-//import OfflineMapScreen from '../renderMaps/BinMap';
-import OpenStreetMapComponent from '../renderMaps/OpenStreetMapViewer'
+
 
 import SideDrawer from './drawerContent'
 import AccountPage from './accountScreen';
 import SearchBar from './searchBar';
 import BottomSheet from './bottomSheetDrawer';
-// import MapView from '../renderMaps/map';
+import IntegratedBinMap from '../renderMaps/BinMap';
 
 //Screens for AboutScreen
 import ChangePasswordComponent from './Taps/changePassword';
@@ -35,22 +34,38 @@ import Signout from './Taps/signOut';
 //Screens for DrawerContent
 import AboutScreen from './Taps/About';
 import SettingsComponent from './Taps/Settings';
-import RegisterBin from './Taps/registerBin';
 import PayBill from './Taps/payBill';
+import IntegratedBinManagementSystem from './mapIntegrations'
+import CollectorIntegratedBinMap from '../renderMaps/collectorMapView';
+import { useAuth } from '../../AuthContext';
+
 
 const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
 const DRAWER_WIDTH = SCREEN_WIDTH;
 const BOTTOM_SHEET_MIN_HEIGHT = 0.1 * SCREEN_HEIGHT;
 const BOTTOM_SHEET_MAX_HEIGHT = SCREEN_HEIGHT;
 
-const HomeScreen = ({ onLogout, user: initialUser }) => {
+const HomeScreen = ({ onLogout}) => {
+  const { user: authUser, isAuthenticated, refreshUser } = useAuth();
   // User data state
-  const [userData, setUserData] = useState(initialUser || {
+  const [userData, setUserData] = useState(authUser || {
     username: 'User',
     email: '',
     role: 'consumer',
     profileImage: null
   });
+
+  useEffect(() => {
+    if (authUser) {
+      console.log('HomeScreen - Auth user updated:', {
+        id: authUser.id,
+        username: authUser.username,
+        email: authUser.email,
+        role: authUser.role
+      });
+      setUserData(authUser);
+    }
+  }, [authUser]);
 
   // Other state variables
   const [sideDrawerVisible, setSideDrawerVisible] = useState(false);
@@ -68,45 +83,6 @@ const HomeScreen = ({ onLogout, user: initialUser }) => {
   // Reference for search input
   const searchInputRef = useRef(null);
 
-  // Load user data from storage on component mount
-  useEffect(() => {
-    loadUserData();
-  }, []);
-
-  // Update userData when initialUser prop changes
-  useEffect(() => {
-    if (initialUser) {
-      setUserData(prevData => ({
-        ...prevData,
-        ...initialUser
-      }));
-    }
-  }, [initialUser]);
-
-  // Load user data from AsyncStorage
-  const loadUserData = async () => {
-    try {
-      const storedUserData = await AsyncStorage.getItem('userData');
-      if (storedUserData) {
-        const parsedUserData = JSON.parse(storedUserData);
-        setUserData(prevData => ({
-          ...prevData,
-          ...parsedUserData
-        }));
-      }
-    } catch (error) {
-      console.error('Error loading user data:', error);
-    }
-  };
-
-  // Save user data to AsyncStorage
-  const saveUserData = async (newUserData) => {
-    try {
-      await AsyncStorage.setItem('userData', JSON.stringify(newUserData));
-    } catch (error) {
-      console.error('Error saving user data:', error);
-    }
-  };
 
   // Handle profile image update
   const handleProfileImageUpdate = async (imageUri, imageData) => {
@@ -378,7 +354,7 @@ const HomeScreen = ({ onLogout, user: initialUser }) => {
       case 'RegisterBin': 
         return (
           <Modal visible={true} transparent={false} animationType="slide">
-            <RegisterBin 
+            <IntegratedBinManagementSystem 
               goBack={() => setCurrentPage('home')} 
               userData={userData}
             />
@@ -426,7 +402,7 @@ const HomeScreen = ({ onLogout, user: initialUser }) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#00D084" />
+      <StatusBar barStyle="light-content" backgroundColor="#00C853" />
       
       <TouchableWithoutFeedback onPress={handleTapOutside}>
         <View style={styles.mainContent}>
@@ -451,7 +427,8 @@ const HomeScreen = ({ onLogout, user: initialUser }) => {
 
           {/* Map Area */}
           <View style={styles.mapContainer}>
-            <OpenStreetMapComponent />
+             <IntegratedBinMap />
+
           </View>
         </View>
       </TouchableWithoutFeedback>
@@ -467,14 +444,14 @@ const HomeScreen = ({ onLogout, user: initialUser }) => {
 
       {/* Account Page */}
       <AccountPage
-        visible={accountPageVisible}
-        animatedValue={accountPageAnim}
-        onClose={toggleAccountPage}
-        onNavigate={handleAccountNavigation}
-        handleOptionPress={handleAccountNavigation}
-        user={userData}
-        onProfileImageUpdate={handleProfileImageUpdate}
-      />
+      visible={accountPageVisible}
+      animatedValue={accountPageAnim}
+      onClose={toggleAccountPage}
+      onNavigate={handleAccountNavigation}
+      handleOptionPress={handleAccountNavigation}
+      user={authUser}
+      onProfileImageUpdate={handleProfileImageUpdate}
+  />
 
       {/* Bottom Sheet */}
       {isBottomSheetVisible && (
@@ -511,7 +488,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(16),
     paddingVertical: verticalScale(12),
     elevation: 4,
@@ -519,7 +496,7 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
-    paddingTop: verticalScale(32),
+    paddingTop: verticalScale(40),
     zIndex: 1001, // Header above header container
   },
   menuButton: {

@@ -7,6 +7,7 @@ import {
   ScrollView,
   Linking,
   Alert,
+  SafeAreaView
 } from 'react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
@@ -70,91 +71,101 @@ const AboutScreen = ({ goBack }) => {
 
   return (
     <View style={styles.container}>
-      <View style={styles.header}>
-        <TouchableOpacity onPress={goBack} style={styles.backButton}>
-          <Icon name="arrow-back" size={moderateScale(24)} color="white" />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>About</Text>
-      </View>
+      <SafeAreaView style={styles.safeArea}>
+        <View style={styles.header}>
+          <TouchableOpacity onPress={goBack} style={styles.backButton}>
+            <Icon name="arrow-back" size={moderateScale(24)} color="white" />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>About</Text>
+        </View>
 
-      <ScrollView style={styles.scrollContainer} showsVerticalScrollIndicator={false}>
-        <View style={styles.content}>
-          {/* App Logo and Info */}
-          <View style={styles.appSection}>
-            <View style={styles.appLogo}>
-              <MaterialCommunityIcons name="recycle" size={moderateScale(50)} color="white" />
-            </View>
-            <Text style={styles.appName}>oSense Tracker</Text>
-            <Text style={styles.appTagline}>Smart Solutions & Environmental Sustainability</Text>
-            <Text style={styles.appVersion}>Version 1.0.0</Text>
+        <ScrollView 
+          key="about-scroll"
+          style={styles.scrollContainer} 
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+          scrollEnabled={true}
+          keyboardShouldPersistTaps="handled"
+          nestedScrollEnabled={false}
+          bounces={true}
+          overScrollMode="auto"
+        >
+        {/* App Logo and Info */}
+        <View style={styles.appSection}>
+          <View style={styles.appLogo}>
+            <MaterialCommunityIcons name="recycle" size={moderateScale(50)} color="white" />
           </View>
+          <Text style={styles.appName}>oSense Tracker</Text>
+          <Text style={styles.appTagline}>Smart Solutions & Environmental Sustainability  </Text>
+          <Text style={styles.appVersion}>Version 1.0.0 </Text>
+        </View>
 
-          {/* Description */}
-          <View style={styles.descriptionSection}>
-            <Text style={styles.descriptionTitle}>About oSense Tracker</Text>
-            <Text style={styles.descriptionText}>
-              oSense Tracker is a comprehensive waste management solution designed to revolutionize 
-              how cities and organizations handle waste collection. Our platform combines IoT 
-              technology, smart scheduling, and advanced routing to create an efficient, 
-              sustainable waste management ecosystem.
-            </Text>
-          </View>
+        {/* Description */}
+        <View style={styles.descriptionSection}>
+          <Text style={styles.descriptionTitle}>About oSense Tracker</Text>
+          <Text style={styles.descriptionText}>
+            oSense Tracker is a comprehensive waste management solution designed to revolutionize 
+            how cities and organizations handle waste collection. Our platform combines IoT 
+            technology, smart scheduling, and advanced routing to create an efficient, 
+            sustainable waste management ecosystem.
+          </Text>
+        </View>
 
-          {/* Features */}
-          <View style={styles.featuresSection}>
-            <Text style={styles.sectionTitle}>Key Features</Text>
-            {features.map((feature, index) => (
-              <View key={index} style={styles.featureItem}>
-                <View style={[styles.featureIcon, { backgroundColor: feature.color }]}>
-                  <Icon name={feature.icon} size={moderateScale(24)} color="white" />
-                </View>
-                <View style={styles.featureContent}>
-                  <Text style={styles.featureTitle}>{feature.title}</Text>
-                  <Text style={styles.featureDescription}>{feature.description}</Text>
-                </View>
+        {/* Features */}
+        <View style={styles.featuresSection}>
+          <Text style={styles.sectionTitle}>Key Features</Text>
+          {features.map((feature, index) => (
+            <View key={index} style={styles.featureItem}>
+              <View style={[styles.featureIcon, { backgroundColor: feature.color }]}>
+                <Icon name={feature.icon} size={moderateScale(24)} color="white" />
               </View>
-            ))}
-          </View>
+              <View style={styles.featureContent}>
+                <Text style={styles.featureTitle}>{feature.title}</Text>
+                <Text style={styles.featureDescription}>{feature.description}</Text>
+              </View>
+            </View>
+          ))}
+        </View>
 
-          {/* Contact Information */}
-          <View style={styles.contactSection}>
-            <Text style={styles.sectionTitle}>Contact Us</Text>
-            {contactInfo.map((contact, index) => (
-              <TouchableOpacity
-                key={index}
-                style={styles.contactItem}
-                onPress={() => handleContactPress(contact.action, contact.label)}
-                activeOpacity={0.7}
-              >
-                <Icon name={contact.icon} size={moderateScale(20)} color="#00D084" />
-                <Text style={styles.contactLabel}>{contact.label}</Text>
-                <Icon name="chevron-right" size={moderateScale(16)} color="#ccc" />
-              </TouchableOpacity>
-            ))}
-          </View>
-
-          {/* Company Info */}
-          <View style={styles.companySection}>
-            <Text style={styles.sectionTitle}>Company</Text>
-            <Text style={styles.companyText}>
-              Developed by oSense Technologies, Ghana. We are committed to creating 
-              innovative solutions for sustainable waste management and environmental 
-              protection.
-            </Text>
-          </View>
-
-          {/* Legal */}
-          <View style={styles.legalSection}>
-            <TouchableOpacity style={styles.legalItem} onPress={showLicense}>
-              <Text style={styles.legalText}>License Information</Text>
+        {/* Contact Information */}
+        <View style={styles.contactSection}>
+          <Text style={styles.sectionTitle}>Contact Us</Text>
+          {contactInfo.map((contact, index) => (
+            <TouchableOpacity
+              key={index}
+              style={styles.contactItem}
+              onPress={() => handleContactPress(contact.action, contact.label)}
+              activeOpacity={0.7}
+            >
+              <Icon name={contact.icon} size={moderateScale(20)} color="#00C853" />
+              <Text style={styles.contactLabel}>{contact.label}</Text>
               <Icon name="chevron-right" size={moderateScale(16)} color="#ccc" />
             </TouchableOpacity>
-            <View style={styles.legalItem}>
-              <Text style={styles.legalText}>© 2025 oSense Technologies,KNUST.</Text>
-            </View>
+          ))}
+        </View>
+
+        {/* Company Info */}
+        <View style={styles.companySection}>
+          <Text style={styles.sectionTitle}>Company</Text>
+          <Text style={styles.companyText}>
+            Developed by oSense Technologies, Ghana. We are committed to creating 
+            innovative solutions for sustainable waste management and environmental 
+            protection.
+          </Text>
+        </View>
+
+        {/* Legal */}
+        <View style={styles.legalSection}>
+          <TouchableOpacity style={styles.legalItem} onPress={showLicense}>
+            <Text style={styles.legalText}>License Information</Text>
+            <Icon name="chevron-right" size={moderateScale(16)} color="#ccc" />
+          </TouchableOpacity>
+          <View style={styles.legalItem}>
+            <Text style={styles.legalText}>© 2025 oSense Technologies,KNUST.</Text>
           </View>
         </View>
-      </ScrollView>
+        </ScrollView>
+      </SafeAreaView>
     </View>
   );
 };
@@ -164,13 +175,15 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#f8f9fa',
   },
+  safeArea: {
+    flex: 1,
+  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(16),
-    paddingVertical: verticalScale(14),
-    paddingTop: verticalScale(30),
+    paddingVertical: verticalScale(15),
     elevation: 4,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -188,10 +201,12 @@ const styles = StyleSheet.create({
   },
   scrollContainer: {
     flex: 1,
+    zIndex: 1,
   },
-  content: {
-    flex: 1,
-    paddingBottom: verticalScale(32),
+  scrollContent: {
+    paddingBottom: verticalScale(80),
+    minHeight: '150%',
+    flexGrow: 1,
   },
   appSection: {
     alignItems: 'center',
@@ -203,7 +218,7 @@ const styles = StyleSheet.create({
     width: scale(100),
     height: scale(100),
     borderRadius: scale(50),
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: verticalScale(20),
@@ -215,10 +230,10 @@ const styles = StyleSheet.create({
     marginBottom: verticalScale(8),
   },
   appTagline: {
-    fontSize: moderateScale(16),
+    fontSize: moderateScale(14),
     color: '#666',
     marginBottom: verticalScale(8),
-    textAlign: 'center',
+    textAlign: 'justify',
   },
   appVersion: {
     fontSize: moderateScale(14),
@@ -239,6 +254,7 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: '#333',
     marginBottom: verticalScale(12),
+    
   },
   descriptionText: {
     fontSize: moderateScale(14),

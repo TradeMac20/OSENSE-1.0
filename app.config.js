@@ -25,7 +25,8 @@ export default {
     android: {
       adaptiveIcon: {
         foregroundImage: "./assets/ONT.png",
-        backgroundColor: "#ffffff"
+        backgroundColor: "#ffffff",
+        resizeMode: "contain"
       },
       edgeToEdgeEnabled: true,
       package: "oSense.app",
@@ -45,6 +46,19 @@ export default {
         "FOREGROUND_SERVICE",
         "READ_EXTERNAL_STORAGE",
         "WRITE_EXTERNAL_STORAGE",
+        "RECEIVE_BOOT_COMPLETED",
+        "VIBRATE",
+        "WAKE_LOCK",
+        "RECEIVE_BOOT_COMPLETED"
+      ],
+      extraMavenRepos: [
+        {
+          url: "https://api.mapbox.com/downloads/v2/releases/maven",
+          credentials: {
+            username: "mapbox",
+            password: process.env.MAPBOX_DOWNLOAD_TOKEN
+          }
+        }
       ],
     },
     web: {

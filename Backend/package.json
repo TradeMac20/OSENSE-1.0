@@ -8,27 +8,33 @@
     "dev": "nodemon server.js"
   },
   "keywords": [],
-  "author": "",
+  "author": "TradeMac",
   "license": "ISC",
   "description": "",
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.1.2",
-    "bcryptjs": "^3.0.2",
-    "cors": "^2.8.5",
+    "@react-native-community/netinfo": "^11.4.1",
     "@react-native-firebase/app": "^22.2.1",
     "@react-native-firebase/auth": "^22.2.1",
     "@react-native-firebase/firestore": "^22.2.1",
     "@rnmapbox/maps": "^10.1.39",
     "axios": "^1.9.0",
+    "bcryptjs": "^3.0.2",
     "body-parser": "^2.2.0",
+    "compression": "^1.8.1",
+    "cors": "^2.8.5",
     "dotenv": "^16.5.0",
     "expo-location": "^18.1.5",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.0.1",
+    "express-validator": "^7.2.1",
     "firebase": "^11.9.1",
     "firebase-admin": "^13.4.0",
+    "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
     "mapbox-gl": "^2.15.0",
     "multer": "^2.0.1",
+    "nodemon": "^3.1.10",
     "pg": "^8.16.0",
     "prop-types": "^15.8.1",
     "react-native": "0.79.4",
@@ -41,6 +47,3 @@
   },
   "private": true
 }
-
-
-

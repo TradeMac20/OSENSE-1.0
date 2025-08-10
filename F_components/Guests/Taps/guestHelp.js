@@ -225,7 +225,7 @@ const GuestHelp = ({ goBack }) => {
     >
       <View style={styles.guideHeader}>
         <View style={styles.guideIcon}>
-          <Icon name={item.icon} size={moderateScale(24)} color="#00D084" />
+          <Icon name={item.icon} size={moderateScale(24)} color="#00C853" />
         </View>
         <View style={styles.guideContent}>
           <Text style={styles.guideTitle}>{item.title}</Text>
@@ -281,7 +281,7 @@ const GuestHelp = ({ goBack }) => {
       alignItems: 'center',
     },
     tabButtonActive: {
-      backgroundColor: '#00D084',
+      backgroundColor: '#00C853',
     },
     tabText: {
       fontSize: moderateScale(14),

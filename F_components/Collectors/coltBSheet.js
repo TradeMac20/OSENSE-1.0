@@ -129,7 +129,7 @@ const CollectorBSheet = ({ isVisible = true, onVisibilityChange }) => {
         <View style={styles.quickActions}>
           {quickActions.map((action, index) => (
             <TouchableOpacity key={index} style={styles.quickAction}>
-              <Icon name={action.icon} size={moderateScale(24)} color="#00D084" />
+              <Icon name={action.icon} size={moderateScale(24)} color="#00C853" />
               <Text style={styles.quickActionText}>{action.label}</Text>
             </TouchableOpacity>
           ))}

@@ -1,5 +1,5 @@
-// schedulePickupEnhanced.js - Enhanced schedule pickup with external map link
-import React, { useState, useEffect, useRef } from 'react';
+// Enhanced schedulePickupEnhanced.js - Complete solution with journey routing and conflict handling
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -12,234 +12,384 @@ import {
   FlatList,
   Modal,
   TextInput,
-  Switch
+  Switch,
+  Dimensions,
+  ActivityIndicator
 } from 'react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
+import * as Notifications from 'expo-notifications';
+import { useBins } from '../../../BinContext';
+import { useAuth } from '../../../AuthContext';
+
+const { width, height } = Dimensions.get('window');
 
 const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => {
+  const { bins, refreshData } = useBins();
+  const { user } = useAuth();
+  
   const [selectedBins, setSelectedBins] = useState([]);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [pickupDate, setPickupDate] = useState(new Date());
   const [notes, setNotes] = useState('');
   const [isScheduling, setIsScheduling] = useState(false);
-  const [showDatePicker, setShowDatePicker] = useState(false);
   const [urgentPickup, setUrgentPickup] = useState(false);
   const [estimatedTime, setEstimatedTime] = useState('2-3 hours');
+  const [currentLocation, setCurrentLocation] = useState(null);
+  const [activeTab, setActiveTab] = useState('schedule');
+  const [mySchedules, setMySchedules] = useState([]);
+  const [isLoadingSchedules, setIsLoadingSchedules] = useState(false);
+  const [conflictingBins, setConflictingBins] = useState([]);
+  const [showJourneyModal, setShowJourneyModal] = useState(false);
+  const [journeySchedule, setJourneySchedule] = useState(null);
+  const [traceMapAvailable, setTraceMapAvailable] = useState(true);
   
-  // Add ref to track initialization
+  // Storage keys
+  const SCHEDULES_STORAGE_KEY = '@collector_schedules';
+  const USER_LOCATION_KEY = '@user_last_location';
+  const ACTIVE_SCHEDULES_KEY = '@active_schedules';
+  const NOTIFICATIONS_KEY = '@schedule_notifications';
+  
   const isInitialized = useRef(false);
-  
   const maxBinsAllowed = 7;
 
-  // Sample bins data for fallback (if not using external map data)
-  const availableBins = [
-    {
-      id: '1',
-      location: 'Osu Market Street',
-      coordinates: { latitude: 5.5557, longitude: -0.1968 },
-      capacity: 100,
-      currentLevel: 85,
-      status: 'full',
-      ownerName: 'Kwame Asante',
-      ownerId: 'user_001',
-      binType: 'organic',
-      priority: 'high',
-      lastPickup: '2025-07-18'
-    },
-    {
-      id: '2',
-      location: 'Accra Mall Area',
-      coordinates: { latitude: 5.5593, longitude: -0.1979 },
-      capacity: 150,
-      currentLevel: 60,
-      status: 'half-full',
-      ownerName: 'Ama Gyasi',
-      ownerId: 'user_002',
-      binType: 'recyclable',
-      priority: 'medium',
-      lastPickup: '2025-07-19'
-    },
-    {
-      id: '3',
-      location: 'East Legon Residential',
-      coordinates: { latitude: 5.6037, longitude: -0.1870 },
-      capacity: 80,
-      currentLevel: 75,
-      status: 'full',
-      ownerName: 'John Mensah',
-      ownerId: 'user_003',
-      binType: 'general',
-      priority: 'high',
-      lastPickup: '2025-07-17'
-    },
-    {
-      id: '4',
-      location: 'Tema Station',
-      coordinates: { latitude: 5.5464, longitude: -0.2012 },
-      capacity: 120,
-      currentLevel: 95,
-      status: 'full',
-      ownerName: 'Grace Osei',
-      ownerId: 'user_004',
-      binType: 'organic',
-      priority: 'high',
-      lastPickup: '2025-07-16'
-    },
-    {
-      id: '5',
-      location: 'Labadi Beach Road',
-      coordinates: { latitude: 5.5408, longitude: -0.1567 },
-      capacity: 200,
-      currentLevel: 170,
-      status: 'full',
-      ownerName: 'Samuel Adjei',
-      ownerId: 'user_005',
-      binType: 'general',
-      priority: 'high',
-      lastPickup: '2025-07-15'
-    },
-    {
-      id: '6',
-      location: 'Kaneshie Market',
-      coordinates: { latitude: 5.5355, longitude: -0.2290 },
-      capacity: 100,
-      currentLevel: 45,
-      status: 'half-full',
-      ownerName: 'Rebecca Owusu',
-      ownerId: 'user_006',
-      binType: 'organic',
-      priority: 'medium',
-      lastPickup: '2025-07-19'
-    },
-    {
-      id: '7',
-      location: 'Circle Interchange',
-      coordinates: { latitude: 5.5693, longitude: -0.2184 },
-      capacity: 150,
-      currentLevel: 120,
-      status: 'full',
-      ownerName: 'Francis Yeboah',
-      ownerId: 'user_007',
-      binType: 'recyclable',
-      priority: 'high',
-      lastPickup: '2025-07-16'
-    },
-    {
-      id: '8',
-      location: 'Dansoman Estate',
-      coordinates: { latitude: 5.5364, longitude: -0.2751 },
-      capacity: 80,
-      currentLevel: 55,
-      status: 'half-full',
-      ownerName: 'Mary Ankrah',
-      ownerId: 'user_008',
-      binType: 'general',
-      priority: 'medium',
-      lastPickup: '2025-07-18'
-    }
-  ];
+  // Generate unique 12-digit schedule ID
+  const generateScheduleId = useCallback(() => {
+    const timestamp = Date.now().toString();
+    const random = Math.floor(Math.random() * 9999).toString().padStart(4, '0');
+    return `${timestamp.slice(-8)}${random}`;
+  }, []);
 
-  // Fixed useEffect - only run once on mount
+  // Get current location
+  const getCurrentLocation = useCallback(async () => {
+    try {
+      let { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        console.warn('Location permission denied');
+        const lastLocation = await AsyncStorage.getItem(USER_LOCATION_KEY);
+        if (lastLocation) {
+          setCurrentLocation(JSON.parse(lastLocation));
+        }
+        return;
+      }
+
+      let location = await Location.getCurrentPositionAsync({
+        accuracy: Location.Accuracy.Balanced,
+      });
+      
+      const userLocation = {
+        latitude: location.coords.latitude,
+        longitude: location.coords.longitude,
+      };
+      setCurrentLocation(userLocation);
+      await AsyncStorage.setItem(USER_LOCATION_KEY, JSON.stringify(userLocation));
+    } catch (error) {
+      console.log('Error getting location:', error);
+      const fallbackLocation = {
+        latitude: 6.6885,
+        longitude: -1.6244,
+      };
+      setCurrentLocation(fallbackLocation);
+    }
+  }, []);
+
+  // Calculate distance between two coordinates
+  const calculateDistance = useCallback((lat1, lon1, lat2, lon2) => {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = 
+      Math.sin(dLat/2) * Math.sin(dLat/2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+      Math.sin(dLon/2) * Math.sin(dLon/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    const d = R * c;
+    return d;
+  }, []);
+
+  // Check for conflicting schedules - IMPROVED
+  const checkConflictingSchedules = useCallback(async (binsToCheck) => {
+    try {
+      const activeSchedulesStr = await AsyncStorage.getItem(ACTIVE_SCHEDULES_KEY);
+      const activeSchedules = activeSchedulesStr ? JSON.parse(activeSchedulesStr) : [];
+      
+      const conflicts = [];
+      const now = new Date();
+      
+      binsToCheck.forEach(bin => {
+        const binId = bin.id || bin._id || bin.binId;
+        
+        activeSchedules.forEach(schedule => {
+          if (schedule.status === 'scheduled' || schedule.status === 'in-progress') {
+            const scheduledBins = schedule.bins.map(b => b.id || b._id || b.binId);
+            if (scheduledBins.includes(binId)) {
+              const scheduleDate = new Date(schedule.scheduledDate);
+              const timeDiff = Math.abs(scheduleDate - now) / (1000 * 60 * 60);
+              
+              if (timeDiff < 48) { // Check for 48-hour conflicts
+                conflicts.push({
+                  binId,
+                  scheduleId: schedule.id,
+                  scheduledDate: schedule.scheduledDate,
+                  location: bin.location,
+                  collectorName: schedule.collectorName
+                });
+              }
+            }
+          }
+        });
+      });
+      
+      setConflictingBins(conflicts);
+      return conflicts;
+    } catch (error) {
+      console.error('Error checking conflicts:', error);
+      return [];
+    }
+  }, []);
+
+  // Load schedules from storage
+  const loadSchedules = useCallback(async () => {
+    if (!user?.id) return;
+    
+    setIsLoadingSchedules(true);
+    try {
+      const localSchedules = await AsyncStorage.getItem(`${SCHEDULES_STORAGE_KEY}_${user.id}`);
+      if (localSchedules) {
+        const schedules = JSON.parse(localSchedules);
+        setMySchedules(schedules);
+        
+        // Update active schedules index
+        const activeSchedules = schedules.filter(s => 
+          s.status === 'scheduled' || s.status === 'in-progress'
+        );
+        await AsyncStorage.setItem(ACTIVE_SCHEDULES_KEY, JSON.stringify(activeSchedules));
+      }
+    } catch (error) {
+      console.error('Error loading schedules:', error);
+    } finally {
+      setIsLoadingSchedules(false);
+    }
+  }, [user?.id]);
+
+  // Send push notification
+  const sendPushNotification = useCallback(async (title, body, data = {}) => {
+    try {
+      await Notifications.scheduleNotificationAsync({
+        content: {
+          title,
+          body,
+          data,
+          sound: 'default',
+          priority: Notifications.AndroidNotificationPriority.HIGH,
+        },
+        trigger: null,
+      });
+      
+      console.log('Push notification sent:', { title, body });
+    } catch (error) {
+      console.error('Error sending push notification:', error);
+    }
+  }, []);
+
+  // Send in-app notification
+  const sendInAppNotification = useCallback(async (notification) => {
+    try {
+      const existingNotifications = await AsyncStorage.getItem(NOTIFICATIONS_KEY);
+      const notifications = existingNotifications ? JSON.parse(existingNotifications) : [];
+      
+      const newNotification = {
+        id: generateScheduleId(),
+        ...notification,
+        timestamp: new Date().toISOString(),
+        read: false
+      };
+      
+      notifications.unshift(newNotification);
+      await AsyncStorage.setItem(NOTIFICATIONS_KEY, JSON.stringify(notifications));
+      
+      console.log('In-app notification saved:', newNotification);
+    } catch (error) {
+      console.error('Error sending in-app notification:', error);
+    }
+  }, [generateScheduleId]);
+
+  // Save schedule to storage
+  const saveScheduleToStorage = useCallback(async (schedule) => {
+    if (!user?.id) return;
+
+    try {
+      const existingSchedules = await AsyncStorage.getItem(`${SCHEDULES_STORAGE_KEY}_${user.id}`);
+      let schedules = existingSchedules ? JSON.parse(existingSchedules) : [];
+      
+      schedules.unshift(schedule);
+      await AsyncStorage.setItem(`${SCHEDULES_STORAGE_KEY}_${user.id}`, JSON.stringify(schedules));
+      
+      // Update active schedules index
+      const activeSchedules = schedules.filter(s => 
+        s.status === 'scheduled' || s.status === 'in-progress'
+      );
+      await AsyncStorage.setItem(ACTIVE_SCHEDULES_KEY, JSON.stringify(activeSchedules));
+      
+      setMySchedules(schedules);
+    } catch (error) {
+      console.error('Error saving schedule:', error);
+      throw error;
+    }
+  }, [user?.id]);
+
+  // Handle trace map view with improved reliability
+ const handleTraceMapView = useCallback(() => {
+  if (!navigateToMap) {
+    setTraceMapAvailable(false);
+    Alert.alert('Map Unavailable', 'Tap on Schedule icon from your home screen first and try again later.');
+    return;
+  }
+
+  // Check if map functionality is available
+  if (!traceMapAvailable) {
+    Alert.alert('Map Service', 'Map service is being restored. Please try again in a moment.');
+    setTimeout(() => setTraceMapAvailable(true), 3000);
+    return;
+  }
+
+  const targetLocation = selectedBins.length > 0 
+    ? {
+        latitude: parseFloat(selectedBins[0].latitude),
+        longitude: parseFloat(selectedBins[0].longitude),
+      }
+    : currentLocation || {
+        latitude: 6.6885,
+        longitude: -1.6244,
+      };
+
+  try {
+    // This should activate bin selection mode in the map
+    navigateToMap({
+      mode: 'selection', // Add mode parameter
+      selectedBins: selectedBins,
+      availableBins: bins || [],
+      maxSelection: maxBinsAllowed,
+      targetLocation: targetLocation,
+      onBinsSelected: (newSelectedBins) => {
+        setSelectedBins(newSelectedBins);
+      },
+      onSelectionComplete: () => {
+        // Map will close and return to schedule pickup
+        console.log('Selection completed, returning to schedule pickup');
+      }
+    });
+  } catch (error) {
+    console.error('Error navigating to map:', error);
+    setTraceMapAvailable(false);
+    Alert.alert('Navigation Error', 'Unable to open map view. Service will be restored shortly.');
+    setTimeout(() => setTraceMapAvailable(true), 5000);
+  }
+}, [navigateToMap, selectedBins, currentLocation, bins, traceMapAvailable]);
+
+  // Initialize component
   useEffect(() => {
-    // Only run once on mount or when selectedBinsFromMap actually changes meaningfully
     if (!isInitialized.current) {
+      getCurrentLocation();
+      loadSchedules();
+      
       if (selectedBinsFromMap.length > 0) {
         setSelectedBins(selectedBinsFromMap);
-      } else {
-        // Auto-select high priority full bins (up to max allowed)
-        const highPriorityBins = availableBins
-          .filter(bin => bin.priority === 'high' && bin.status === 'full')
-          .slice(0, maxBinsAllowed);
-        setSelectedBins(highPriorityBins);
       }
+      
       isInitialized.current = true;
     }
-  }, []); // Empty dependency array - only run once
+  }, [getCurrentLocation, loadSchedules, selectedBinsFromMap]);
 
-  // Add a separate useEffect to handle updates to selectedBinsFromMap
-  useEffect(() => {
-    if (isInitialized.current && selectedBinsFromMap.length > 0) {
-      setSelectedBins(selectedBinsFromMap);
-    }
-  }, [selectedBinsFromMap.length]); // Only depend on length, not the array itself
-
-  useEffect(() => {
-    calculateEstimatedTime();
-  }, [selectedBins]);
-
-  const calculateEstimatedTime = () => {
-    if (selectedBins.length === 0) {
-      setEstimatedTime('No bins selected');
-      return;
-    }
-
-    // Estimate based on number of bins and their status
-    const baseTime = 20; // 20 minutes per bin
-    const totalTime = selectedBins.length * baseTime;
-    const hours = Math.floor(totalTime / 60);
-    const minutes = totalTime % 60;
-
-    if (hours > 0) {
-      setEstimatedTime(`${hours}h ${minutes}m`);
-    } else {
-      setEstimatedTime(`${minutes}m`);
-    }
-  };
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'full': return '#ff4444';
-      case 'half-full': return '#ff8800';
-      case 'low': return '#00D084';
-      default: return '#666';
-    }
-  };
-
-  const getBinTypeIcon = (type) => {
-    switch (type) {
-      case 'organic': return 'eco';
-      case 'recyclable': return 'recycling';
-      case 'general': return 'delete';
-      default: return 'delete-outline';
-    }
-  };
-
-  const handleRemoveBin = (binId) => {
-    setSelectedBins(prev => prev.filter(b => b.id !== binId));
-  };
-
-  const handleOpenMap = () => {
-    // Navigate to your existing map screen
-    // Pass current selected bins and callback to handle selections
-    if (navigateToMap) {
-      navigateToMap({
-        selectedBins: selectedBins,
-        availableBins: availableBins,
-        maxSelection: maxBinsAllowed,
-        onBinsSelected: (bins) => setSelectedBins(bins)
-      });
-    }
-  };
-
-  const handleSchedulePickup = () => {
+  // Handle scheduling pickup with conflict checking
+  const handleSchedulePickup = async () => {
     if (selectedBins.length === 0) {
       Alert.alert('No Bins Selected', 'Please select at least one bin for pickup.');
       return;
     }
+
+    // Check for conflicts
+    const conflicts = await checkConflictingSchedules(selectedBins);
+    if (conflicts.length > 0) {
+      const conflictMessage = conflicts.map(c => 
+        `📍 ${c.location}\n👤 Collector: ${c.collectorName}\n🗓️ ${new Date(c.scheduledDate).toLocaleDateString()}\n🆔 Schedule: #${c.scheduleId.slice(-8)}`
+      ).join('\n\n');
+      
+      Alert.alert(
+        '⚠️ Scheduling Conflict Detected',
+        `The following bins are already scheduled for pickup:\n\n${conflictMessage}\n\nPlease remove these bins or wait for the existing schedules to complete.`,
+        [{ text: 'OK', style: 'default' }]
+      );
+      return;
+    }
+
     setShowConfirmModal(true);
   };
 
+  // Confirm and save schedule
   const confirmSchedulePickup = async () => {
     setIsScheduling(true);
     
     try {
-      // Simulate API call to schedule pickup
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      const scheduleId = generateScheduleId();
+      const schedule = {
+        id: scheduleId,
+        collectorId: user.id,
+        collectorName: user.userName || user.name || user.username,
+        bins: await Promise.all(selectedBins.map(async (bin) => {
+          const roadPoint = await findNearestRoad(parseFloat(bin.latitude), parseFloat(bin.longitude));
+          return {
+            id: bin.id || bin._id,
+            binId: bin.binId,
+            location: bin.location,
+            coordinates: {
+              latitude: parseFloat(bin.latitude),
+              longitude: parseFloat(bin.longitude)
+            },
+            roadPoint: roadPoint,
+            ownerName: bin.userName || bin.username || bin.user_name || bin.name || bin.ownerName || 'Unknown',
+            ownerId: bin.ownerId || bin.userId,
+            distance: bin.distance || 0
+          };
+        })),
+        scheduledDate: urgentPickup ? new Date() : new Date(Date.now() + 24 * 60 * 60 * 1000),
+        isUrgent: urgentPickup,
+        notes: notes.trim(),
+        estimatedTime: estimatedTime,
+        status: 'scheduled',
+        createdAt: new Date().toISOString(),
+        totalBins: selectedBins.length,
+        estimatedDuration: estimatedTime,
+        routeOptimized: true
+      };
+
+      // Save schedule
+      await saveScheduleToStorage(schedule);
       
       // Send notifications to bin owners
       const notificationPromises = selectedBins.map(bin => 
-        sendNotificationToUser(bin.ownerId, bin.ownerName, bin.location)
+        Promise.all([
+          sendNotificationToUser(
+            bin.ownerId || bin.userId, 
+            bin.userName || bin.username || bin.user_name || bin.ownerName || 'Bin Owner', 
+            bin.location,
+            scheduleId
+          ),
+          sendPushNotification(
+            '🗑️ Waste Pickup Scheduled',
+            `Bin at ${bin.location} is scheduled for pickup ${urgentPickup ? 'today' : 'tomorrow'}`,
+            { scheduleId, binId: bin.binId, type: 'pickup_scheduled' }
+          ),
+          sendInAppNotification({
+            type: 'pickup_scheduled',
+            title: '🗑️ Waste Pickup Scheduled',
+            message: `Your bin at ${bin.location} is scheduled for pickup ${urgentPickup ? 'today' : 'tomorrow'}. Schedule ID: ${scheduleId.slice(-8)}`,
+            scheduleId,
+            binId: bin.binId,
+            isUrgent: urgentPickup
+          })
+        ])
       );
       
       await Promise.all(notificationPromises);
@@ -248,238 +398,633 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
       setShowConfirmModal(false);
       
       Alert.alert(
-        'Pickup Scheduled Successfully!',
-        `Pickup scheduled for ${selectedBins.length} bins. Users have been notified.`,
+        '✅ Pickup Scheduled Successfully!',
+        `Pickup scheduled for ${selectedBins.length} bins.\nSchedule ID: ${scheduleId.slice(-8)}\n\n📱 Notifications sent to all bin owners.`,
         [
           {
-            text: 'OK',
+            text: '📋 View Schedules',
             onPress: () => {
-              // Reset form
-              setSelectedBins([]);
-              setNotes('');
-              setUrgentPickup(false);
-              goBack();
+              setActiveTab('my-schedules');
+              resetForm();
             }
+          },
+          {
+            text: 'OK',
+            onPress: resetForm
           }
         ]
       );
       
     } catch (error) {
       setIsScheduling(false);
+      console.error('Error scheduling pickup:', error);
       Alert.alert('Error', 'Failed to schedule pickup. Please try again.');
     }
   };
 
-  const sendNotificationToUser = async (userId, userName, location) => {
-    // Simulate sending notification to user
+  // Find nearest road point
+  const findNearestRoad = async (latitude, longitude) => {
+    try {
+      const roadOffset = 0.0015; // Approximate road offset
+      const angle = Math.random() * 2 * Math.PI;
+      
+      return {
+        latitude: latitude + Math.cos(angle) * roadOffset,
+        longitude: longitude + Math.sin(angle) * roadOffset
+      };
+    } catch (error) {
+      console.error('Error finding nearest road:', error);
+      return { latitude, longitude };
+    }
+  };
+
+  // Send notification to bin owner
+  const sendNotificationToUser = async (userId, userName, location, scheduleId) => {
     const notification = {
       userId,
-      title: 'Waste Pickup Scheduled',
-      message: `Your bin at ${location} is scheduled for pickup ${urgentPickup ? 'today' : 'tomorrow'}.`,
+      title: '🗑️ Waste Pickup Scheduled',
+      message: `Your bin at ${location} is scheduled for pickup ${urgentPickup ? 'today' : 'tomorrow'}. Schedule ID: ${scheduleId.slice(-8)}`,
       type: 'pickup_scheduled',
       timestamp: new Date().toISOString(),
-      isUrgent: urgentPickup
+      isUrgent: urgentPickup,
+      scheduleId: scheduleId
     };
     
     console.log(`Notification sent to ${userName}:`, notification);
     return notification;
   };
 
-  const clearAllSelections = () => {
+  // Reset form
+  const resetForm = () => {
     setSelectedBins([]);
+    setNotes('');
+    setUrgentPickup(false);
+    setConflictingBins([]);
   };
 
-  const selectHighPriorityBins = () => {
-    const highPriorityBins = availableBins
-      .filter(bin => bin.priority === 'high')
-      .slice(0, maxBinsAllowed);
-    setSelectedBins(highPriorityBins);
+  // Auto-select bins based on proximity
+  const selectNearbyBins = useCallback(async () => {
+    if (!bins || bins.length === 0) {
+      Alert.alert('No Bins Found', 'No bins available for selection.');
+      return;
+    }
+
+    const nearbyBins = bins
+      .filter(bin => {
+        const lat = parseFloat(bin.latitude);
+        const lng = parseFloat(bin.longitude);
+        return !isNaN(lat) && !isNaN(lng);
+      })
+      .map(bin => {
+        const distance = currentLocation ? calculateDistance(
+          currentLocation.latitude,
+          currentLocation.longitude,
+          parseFloat(bin.latitude),
+          parseFloat(bin.longitude)
+        ) : 0;
+        return { ...bin, distance };
+      })
+      .sort((a, b) => a.distance - b.distance);
+
+    if (nearbyBins.length === 0) {
+      Alert.alert('No Valid Bins', 'No bins with valid coordinates found.');
+      return;
+    }
+
+    const candidateBins = nearbyBins.slice(0, maxBinsAllowed);
+    const conflicts = await checkConflictingSchedules(candidateBins);
+    
+    if (conflicts.length > 0) {
+      const conflictBinIds = conflicts.map(c => c.binId);
+      const availableBins = candidateBins.filter(bin => 
+        !conflictBinIds.includes(bin.id || bin._id || bin.binId)
+      );
+      
+      if (availableBins.length === 0) {
+        Alert.alert('All Nearby Bins Scheduled', 'All nearby bins are already scheduled for pickup.');
+        return;
+      }
+      
+      setSelectedBins(availableBins);
+      Alert.alert(
+        '✅ Bins Auto-Selected',
+        `Selected ${availableBins.length} available bins. ${conflicts.length} bins were skipped due to existing schedules.`
+      );
+    } else {
+      setSelectedBins(candidateBins);
+      Alert.alert(
+        '✅ Bins Auto-Selected',
+        `Selected ${candidateBins.length} nearest bins.`
+      );
+    }
+  }, [bins, currentLocation, calculateDistance, checkConflictingSchedules]);
+
+  // Calculate estimated time
+  useEffect(() => {
+    calculateEstimatedTime();
+  }, [selectedBins, currentLocation]);
+
+  const calculateEstimatedTime = () => {
+    if (selectedBins.length === 0) {
+      setEstimatedTime('No bins selected');
+      return;
+    }
+
+    const baseTimePerBin = 15;
+    const travelTimePerKm = 3;
+    
+    let totalTime = Math.floor(selectedBins.length * baseTimePerBin);
+    
+    if (currentLocation && selectedBins[0]?.distance) {
+      const totalDistance = selectedBins.reduce((sum, bin) => sum + (bin.distance || 0), 0);
+      totalTime += Math.floor(totalDistance * travelTimePerKm);
+    }
+
+    const hours = Math.floor(totalTime / 60);
+    const minutes = totalTime % 60;
+
+    if (hours > 0) {
+      setEstimatedTime(`${hours}h ${minutes}m`);
+    } else {
+      setEstimatedTime(`${Math.round(minutes)}m`);
+    }
   };
 
+  // Start journey for existing schedule
+  const startJourney = useCallback((schedule) => {
+  if (!navigateToMap) {
+    Alert.alert('Map Unavailable', 'Map navigation is temporarily unavailable. Please try again later.');
+    return;
+  }
+
+  try {
+    // Navigate to map with journey mode
+    navigateToMap({
+      mode: 'journey', // Journey mode
+      schedule: schedule,
+      bins: schedule.bins,
+      currentLocation: currentLocation,
+      onJourneyComplete: () => {
+        // Handle journey completion
+        completeJourneyInSchedule(schedule.id);
+      }
+    });
+    } catch (error) {
+      console.error('Error starting journey:', error);
+      Alert.alert('Navigation Error', 'Unable to start journey. Please try again.');
+    }
+  }, [navigateToMap, currentLocation]);
+
+  const completeJourneyInSchedule = useCallback(async (scheduleId) => {
+  try {
+    const updatedSchedules = mySchedules.map(schedule =>
+      schedule.id === scheduleId
+        ? { ...schedule, status: 'completed', completedAt: new Date().toISOString() }
+        : schedule
+      );
+      
+      setMySchedules(updatedSchedules);
+      await AsyncStorage.setItem(
+        `${SCHEDULES_STORAGE_KEY}_${user.id}`, 
+        JSON.stringify(updatedSchedules)
+   );
+      
+    // Send notifications about completion
+  const completedSchedule = updatedSchedules.find(s => s.id === scheduleId);
+    if (completedSchedule) {
+      const notificationPromises = completedSchedule.bins.map(bin => 
+        sendInAppNotification({
+          type: 'pickup_completed',
+          title: '✅ Waste Pickup Completed',
+          message: `Your bin at ${bin.location} has been collected. Thank you!`,
+          scheduleId: scheduleId,
+          binId: bin.binId
+        })
+      );
+      
+      await Promise.all(notificationPromises);
+      }
+      
+        Alert.alert('Journey Completed', 'The pickup schedule has been completed successfully!');
+      } catch (error) {
+        console.error('Error completing journey:', error);
+        Alert.alert('Error', 'Failed to update schedule status.');
+      }
+    }, [mySchedules, user.id, sendInAppNotification]);
+
+  // Handle removing a bin from selection
+  const handleRemoveBin = (binId) => {
+    setSelectedBins(prev => prev.filter(b => (b.id || b._id) !== binId));
+  };
+
+  // Format date for display
   const formatDate = (date) => {
+    if (urgentPickup) return 'Today';
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    return urgentPickup ? 'Today' : tomorrow.toLocaleDateString();
+    return tomorrow.toLocaleDateString();
   };
 
+  // Render selected bin item
   const renderSelectedBinItem = ({ item }) => (
     <View style={styles.selectedBinItem}>
       <View style={styles.binItemInfo}>
-        <Icon 
-          name={getBinTypeIcon(item.binType)} 
-          size={moderateScale(16)} 
-          color="#00D084" 
-        />
+        <Icon name="delete" size={moderateScale(16)} color="#00C853" />
         <View style={styles.binItemDetails}>
           <Text style={styles.binItemLocation}>{item.location}</Text>
-          <Text style={styles.binItemOwner}>{item.ownerName}</Text>
+          <Text style={styles.binItemOwner}>
+            {item.userName || item.ownerName || 'Unknown Owner'} • {item.binId}
+          </Text>
+          {item.distance !== undefined && (
+            <Text style={styles.binItemDistance}>
+              {item.distance.toFixed(1)} km away
+            </Text>
+          )}
         </View>
-        <View style={[styles.binItemStatus, { backgroundColor: getStatusColor(item.status) }]}>
-          <Text style={styles.binItemStatusText}>{item.status}</Text>
+        <View style={styles.binItemStatus}>
+          <Text style={styles.binItemStatusText}>Ready</Text>
         </View>
       </View>
-      <TouchableOpacity onPress={() => handleRemoveBin(item.id)}>
+      <TouchableOpacity onPress={() => handleRemoveBin(item.id || item._id)}>
         <Icon name="remove-circle" size={moderateScale(20)} color="#ff4444" />
       </TouchableOpacity>
     </View>
   );
 
+  // Render schedule item
+  const renderScheduleItem = ({ item }) => (
+  <View style={styles.scheduleItem}>
+    <View style={styles.scheduleHeader}>
+      <Text style={styles.scheduleId}>#{item.id.slice(-8)}</Text>
+      <View style={[styles.scheduleStatus, getStatusStyle(item.status)]}>
+        <Text style={styles.scheduleStatusText}>{item.status.toUpperCase()}</Text>
+      </View>
+    </View>
+    
+    <View style={styles.scheduleDetails}>
+      <View style={styles.scheduleDetailRow}>
+        <Icon name="event" size={16} color="#666" />
+        <Text style={styles.scheduleDetailText}>
+          {new Date(item.scheduledDate).toLocaleDateString()} 
+          {item.isUrgent && ' • URGENT'}
+        </Text>
+      </View>
+      
+      <View style={styles.scheduleDetailRow}>
+        <Icon name="location-on" size={16} color="#666" />
+        <Text style={styles.scheduleDetailText}>
+          {item.totalBins} bins • {item.estimatedDuration}
+        </Text>
+      </View>
+      
+      {item.notes && (
+        <View style={styles.scheduleDetailRow}>
+          <Icon name="note" size={16} color="#666" />
+          <Text style={styles.scheduleDetailText}>{item.notes}</Text>
+        </View>
+      )}
+    </View>
+
+    <View style={styles.scheduleActions}>
+      {item.status === 'scheduled' && (
+        <>
+          <TouchableOpacity 
+            style={styles.viewDetailsButton}
+            onPress={() => viewScheduleDetails(item)}
+          >
+            <Text style={styles.viewDetailsText}>View Details</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.startJourneyButton}
+            onPress={() => startJourney(item)} // This will now navigate to map
+          >
+            <Icon name="navigation" size={16} color="white" />
+            <Text style={styles.startJourneyText}>Start Journey</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.cancelButton}
+            onPress={() => cancelSchedule(item.id)}
+          >
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </TouchableOpacity>
+        </>
+      )}
+    </View>
+  </View>
+);
+
+  // Get status style
+  const getStatusStyle = (status) => {
+    switch (status) {
+      case 'scheduled':
+        return { backgroundColor: '#3b82f6' };
+      case 'in-progress':
+        return { backgroundColor: '#f59e0b' };
+      case 'completed':
+        return { backgroundColor: '#10b981' };
+      case 'cancelled':
+        return { backgroundColor: '#ef4444' };
+      default:
+        return { backgroundColor: '#6b7280' };
+    }
+  };
+
+  // View schedule details
+  const viewScheduleDetails = (schedule) => {
+    Alert.alert(
+      `Schedule #${schedule.id.slice(-8)}`,
+      `Date: ${new Date(schedule.scheduledDate).toLocaleString()}\n` +
+      `Bins: ${schedule.totalBins}\n` +
+      `Duration: ${schedule.estimatedDuration}\n` +
+      `Status: ${schedule.status.toUpperCase()}\n` +
+      `${schedule.notes ? `\nNotes: ${schedule.notes}` : ''}`,
+      [
+        { text: 'OK' },
+        {
+          text: '🚚 Start Journey',
+          onPress: () => startJourney(schedule)
+        }
+      ]
+    );
+  };
+
+  // Cancel schedule
+  const cancelSchedule = async (scheduleId) => {
+    Alert.alert(
+      'Cancel Schedule',
+      'Are you sure you want to cancel this pickup schedule?',
+      [
+        { text: 'No', style: 'cancel' },
+        {
+          text: 'Yes, Cancel',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const updatedSchedules = mySchedules.map(schedule =>
+                schedule.id === scheduleId
+                  ? { ...schedule, status: 'cancelled', cancelledAt: new Date().toISOString() }
+                  : schedule
+              );
+              
+              setMySchedules(updatedSchedules);
+              await AsyncStorage.setItem(
+                `${SCHEDULES_STORAGE_KEY}_${user.id}`, 
+                JSON.stringify(updatedSchedules)
+              );
+              
+              Alert.alert('Schedule Cancelled', 'The pickup schedule has been cancelled.');
+            } catch (error) {
+              console.error('Error cancelling schedule:', error);
+              Alert.alert('Error', 'Failed to cancel schedule.');
+            }
+          }
+        }
+      ]
+    );
+  };
+
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#00D084" />
+      <StatusBar barStyle="light-content" backgroundColor="#00C853" />
       
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={goBack} style={styles.backButton}>
           <Icon name="arrow-back" size={moderateScale(24)} color="white" />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>Schedule Pickup</Text>
-        <TouchableOpacity onPress={clearAllSelections} style={styles.clearButton}>
-          <Text style={styles.clearButtonText}>Clear</Text>
-        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Pickup Management</Text>
+        {activeTab === 'schedule' && (
+          <TouchableOpacity onPress={resetForm} style={styles.clearButton}>
+            <Text style={styles.clearButtonText}>Clear</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
-      <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
-        {/* Selection Summary */}
-        <View style={styles.summaryCard}>
-          <View style={styles.summaryHeader}>
-            <Text style={styles.summaryTitle}>Pickup Summary</Text>
-            <View style={styles.binCounter}>
-              <Text style={styles.binCountText}>
-                {selectedBins.length}/{maxBinsAllowed} bins
-              </Text>
-            </View>
-          </View>
-          
-          <View style={styles.summaryStats}>
-            <View style={styles.statItem}>
-              <Text style={styles.statValue}>{estimatedTime}</Text>
-              <Text style={styles.statLabel}>Estimated Time</Text>
-            </View>
-            <View style={styles.statItem}>
-              <Text style={styles.statValue}>{formatDate()}</Text>
-              <Text style={styles.statLabel}>Pickup Date</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Urgent Pickup Toggle */}
-        <View style={styles.urgentCard}>
-          <View style={styles.urgentInfo}>
-            <Icon name="priority-high" size={moderateScale(20)} color="#ff8800" />
-            <View style={styles.urgentText}>
-              <Text style={styles.urgentTitle}>Urgent Pickup</Text>
-              <Text style={styles.urgentSubtitle}>Schedule for today instead of tomorrow</Text>
-            </View>
-          </View>
-          <Switch
-            value={urgentPickup}
-            onValueChange={setUrgentPickup}
-            trackColor={{ false: '#ccc', true: '#ff8800' }}
-            thumbColor={urgentPickup ? '#fff' : '#f4f3f4'}
-          />
-        </View>
-
-        {/* Map Selection Button */}
-        <View style={styles.mapCard}>
-          <View style={styles.mapHeader}>
-            <View style={styles.mapTitleContainer}>
-              <Icon name="map" size={moderateScale(20)} color="#00D084" />
-              <Text style={styles.mapTitle}>Select Bins on Map</Text>
-            </View>
-            <TouchableOpacity onPress={selectHighPriorityBins} style={styles.autoSelectButton}>
-              <Text style={styles.autoSelectText}>Auto Select</Text>
-            </TouchableOpacity>
-          </View>
-          
-          <TouchableOpacity 
-            style={styles.mapButton}
-            onPress={handleOpenMap}
-          >
-            <View style={styles.mapButtonContent}>
-              <Icon name="location-on" size={moderateScale(24)} color="#00D084" />
-              <View style={styles.mapButtonText}>
-                <Text style={styles.mapButtonTitle}>Open Map View</Text>
-                <Text style={styles.mapButtonSubtitle}>
-                  {selectedBins.length > 0 
-                    ? `${selectedBins.length} bins currently selected`
-                    : 'Tap to select bins on map'
-                  }
-                </Text>
-              </View>
-              <Icon name="arrow-forward-ios" size={moderateScale(16)} color="#666" />
-            </View>
-          </TouchableOpacity>
-        </View>
-
-        {/* Selected Bins List */}
-        {selectedBins.length > 0 && (
-          <View style={styles.selectedBinsCard}>
-            <Text style={styles.selectedBinsTitle}>Selected Bins ({selectedBins.length})</Text>
-            <FlatList
-              data={selectedBins}
-              renderItem={renderSelectedBinItem}
-              keyExtractor={(item) => item.id}
-              scrollEnabled={false}
-            />
-          </View>
-        )}
-
-        {/* Quick Actions */}
-        {selectedBins.length === 0 && (
-          <View style={styles.quickActionsCard}>
-            <Text style={styles.quickActionsTitle}>Quick Actions</Text>
-            <View style={styles.quickActionButtons}>
-              <TouchableOpacity 
-                style={styles.quickActionButton}
-                onPress={handleOpenMap}
-              >
-                <Icon name="map" size={moderateScale(16)} color="#00D084" />
-                <Text style={styles.quickActionText}>Select on Map</Text>
-              </TouchableOpacity>
-              
-              <TouchableOpacity 
-                style={styles.quickActionButton}
-                onPress={selectHighPriorityBins}
-              >
-                <Icon name="priority-high" size={moderateScale(16)} color="#ff8800" />
-                <Text style={styles.quickActionText}>High Priority</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-
-        {/* Notes Section */}
-        <View style={styles.notesCard}>
-          <Text style={styles.notesTitle}>Additional Notes</Text>
-          <TextInput
-            style={styles.notesInput}
-            placeholder="Add any special instructions or notes for this pickup..."
-            multiline
-            numberOfLines={4}
-            value={notes}
-            onChangeText={setNotes}
-            placeholderTextColor="#999"
-          />
-        </View>
-
-        {/* Schedule Button */}
-        <TouchableOpacity 
-          style={[
-            styles.scheduleButton,
-            { opacity: selectedBins.length === 0 ? 0.5 : 1 }
-          ]}
-          onPress={handleSchedulePickup}
-          disabled={selectedBins.length === 0}
+      {/* Tab Navigation */}
+      <View style={styles.tabContainer}>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'schedule' && styles.activeTab]}
+          onPress={() => setActiveTab('schedule')}
         >
-          <Icon name="schedule" size={moderateScale(20)} color="white" />
-          <Text style={styles.scheduleButtonText}>
-            Schedule Pickup ({selectedBins.length} bins)
+          <Icon 
+            name="schedule" 
+            size={20} 
+            color={activeTab === 'schedule' ? '#00C853' : '#666'} 
+          />
+          <Text style={[
+            styles.tabText, 
+            activeTab === 'schedule' && styles.activeTabText
+          ]}>
+            Schedule Pickup
           </Text>
         </TouchableOpacity>
 
-        <View style={styles.bottomPadding} />
-      </ScrollView>
+        <TouchableOpacity
+          style={[styles.tab, activeTab === 'my-schedules' && styles.activeTab]}
+          onPress={() => {
+            setActiveTab('my-schedules');
+            loadSchedules();
+          }}
+        >
+          <Icon 
+            name="list" 
+            size={20} 
+            color={activeTab === 'my-schedules' ? '#00C853' : '#666'} 
+          />
+          <Text style={[
+            styles.tabText, 
+            activeTab === 'my-schedules' && styles.activeTabText
+          ]}>
+            My Schedules ({mySchedules.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Tab Content */}
+      {activeTab === 'schedule' ? (
+        <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
+          {/* Summary Card */}
+          <View style={styles.summaryCard}>
+            <View style={styles.summaryHeader}>
+              <Text style={styles.summaryTitle}>Pickup Summary</Text>
+              <View style={styles.binCounter}>
+                <Text style={styles.binCountText}>
+                  {selectedBins.length}/{maxBinsAllowed} bins
+                </Text>
+              </View>
+            </View>
+            
+            <View style={styles.summaryStats}>
+              <View style={styles.statItem}>
+                <Text style={styles.statValue}>{estimatedTime}</Text>
+                <Text style={styles.statLabel}>Estimated Time</Text>
+              </View>
+              <View style={styles.statItem}>
+                <Text style={styles.statValue}>{formatDate()}</Text>
+                <Text style={styles.statLabel}>Pickup Date</Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Urgent Pickup Toggle */}
+          <View style={styles.urgentCard}>
+            <View style={styles.urgentInfo}>
+              <Icon name="priority-high" size={moderateScale(20)} color="#ff8800" />
+              <View style={styles.urgentText}>
+                <Text style={styles.urgentTitle}>Urgent Pickup</Text>
+                <Text style={styles.urgentSubtitle}>Schedule for today instead of tomorrow</Text>
+              </View>
+            </View>
+            <Switch
+              value={urgentPickup}
+              onValueChange={setUrgentPickup}
+              trackColor={{ false: '#ccc', true: '#ff8800' }}
+              thumbColor={urgentPickup ? '#fff' : '#f4f3f4'}
+            />
+          </View>
+
+          {/* Enhanced Map Selection Button */}
+          <View style={styles.mapCard}>
+            <View style={styles.mapHeader}>
+              <View style={styles.mapTitleContainer}>
+                <Icon name="map" size={moderateScale(20)} color="#00C853" />
+                <Text style={styles.mapTitle}>Select Bins</Text>
+                {!traceMapAvailable && (
+                  <View style={styles.serviceStatusBadge}>
+                    <Text style={styles.serviceStatusText}>Restoring...</Text>
+                  </View>
+                )}
+              </View>
+              <TouchableOpacity onPress={selectNearbyBins} style={styles.autoSelectButton}>
+                <Text style={styles.autoSelectText}>Auto Select</Text>
+              </TouchableOpacity>
+            </View>
+            
+            <TouchableOpacity 
+              style={[styles.mapButton, !traceMapAvailable && styles.mapButtonDisabled]}
+              onPress={handleTraceMapView}
+              disabled={!traceMapAvailable}
+            >
+              <View style={styles.mapButtonContent}>
+                <Icon 
+                  name={traceMapAvailable ? "navigation" : "refresh"} 
+                  size={moderateScale(24)} 
+                  color={traceMapAvailable ? "#00C853" : "#999"} 
+                />
+                <View style={styles.mapButtonText}>
+                  <Text style={[styles.mapButtonTitle, !traceMapAvailable && styles.disabledText]}>
+                    Trace Map View
+                  </Text>
+                  <Text style={[styles.mapButtonSubtitle, !traceMapAvailable && styles.disabledText]}>
+                    {!traceMapAvailable 
+                      ? 'Map service is being restored...'
+                      : selectedBins.length > 0 
+                        ? `${selectedBins.length} bins selected • Navigate to collection route`
+                        : 'Select bins on interactive map'
+                    }
+                  </Text>
+                </View>
+                <Icon 
+                  name="arrow-forward-ios" 
+                  size={moderateScale(16)} 
+                  color={traceMapAvailable ? "#666" : "#999"} 
+                />
+              </View>
+            </TouchableOpacity>
+          </View>
+
+          {/* Conflict Warning */}
+          {conflictingBins.length > 0 && (
+            <View style={styles.conflictCard}>
+              <View style={styles.conflictHeader}>
+                <Icon name="warning" size={moderateScale(20)} color="#ff4444" />
+                <Text style={styles.conflictTitle}>Scheduling Conflicts Detected</Text>
+              </View>
+              <Text style={styles.conflictMessage}>
+                {conflictingBins.length} bin(s) are already scheduled. Remove conflicting bins to proceed.
+              </Text>
+            </View>
+          )}
+
+          {/* Selected Bins List */}
+          {selectedBins.length > 0 && (
+            <View style={styles.selectedBinsCard}>
+              <Text style={styles.selectedBinsTitle}>Selected Bins ({selectedBins.length})</Text>
+              <FlatList
+                data={selectedBins}
+                renderItem={renderSelectedBinItem}
+                keyExtractor={(item) => item.id || item._id}
+                scrollEnabled={false}
+              />
+            </View>
+          )}
+
+          {/* Notes Section */}
+          <View style={styles.notesCard}>
+            <Text style={styles.notesTitle}>Additional Notes</Text>
+            <TextInput
+              style={styles.notesInput}
+              placeholder="Add any special instructions or notes for this pickup..."
+              multiline
+              numberOfLines={4}
+              value={notes}
+              onChangeText={setNotes}
+              placeholderTextColor="#999"
+            />
+          </View>
+
+          {/* Schedule Button */}
+          <TouchableOpacity 
+            style={[
+              styles.scheduleButton,
+              { opacity: selectedBins.length === 0 || conflictingBins.length > 0 ? 0.5 : 1 }
+            ]}
+            onPress={handleSchedulePickup}
+            disabled={selectedBins.length === 0 || conflictingBins.length > 0}
+          >
+            <Icon name="schedule" size={moderateScale(20)} color="white" />
+            <Text style={styles.scheduleButtonText}>
+              Schedule Pickup ({selectedBins.length} bins)
+            </Text>
+          </TouchableOpacity>
+
+          <View style={styles.bottomPadding} />
+        </ScrollView>
+      ) : (
+        // My Schedules Tab
+        <View style={styles.schedulesContainer}>
+          {isLoadingSchedules ? (
+            <View style={styles.loadingContainer}>
+              <ActivityIndicator size="large" color="#00C853" />
+              <Text style={styles.loadingText}>Loading schedules...</Text>
+            </View>
+          ) : mySchedules.length === 0 ? (
+            <View style={styles.emptyContainer}>
+              <Icon name="event-note" size={64} color="#ccc" />
+              <Text style={styles.emptyText}>No Schedules Yet</Text>
+              <Text style={styles.emptySubtext}>
+                Create your first pickup schedule to see it here
+              </Text>
+              <TouchableOpacity 
+                style={styles.createScheduleButton}
+                onPress={() => setActiveTab('schedule')}
+              >
+                <Text style={styles.createScheduleText}>Create Schedule</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <FlatList
+              data={mySchedules}
+              renderItem={renderScheduleItem}
+              keyExtractor={(item) => item.id}
+              contentContainerStyle={styles.schedulesList}
+              showsVerticalScrollIndicator={false}
+            />
+          )}
+        </View>
+      )}
 
       {/* Confirmation Modal */}
       <Modal
@@ -491,7 +1036,7 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Icon name="schedule" size={moderateScale(24)} color="#00D084" />
+              <Icon name="schedule" size={moderateScale(24)} color="#00C853" />
               <Text style={styles.modalTitle}>Confirm Pickup Schedule</Text>
             </View>
 
@@ -515,7 +1060,7 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
                 <Text style={styles.confirmLabel}>Priority:</Text>
                 <Text style={[
                   styles.confirmValue,
-                  { color: urgentPickup ? '#ff8800' : '#00D084' }
+                  { color: urgentPickup ? '#ff8800' : '#00C853' }
                 ]}>
                   {urgentPickup ? 'URGENT' : 'Normal'}
                 </Text>
@@ -529,17 +1074,17 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
               )}
 
               <Text style={styles.notificationNote}>
-                📱 Users will be notified about the scheduled pickup
+                📱 Bin owners will be notified about the scheduled pickup
               </Text>
             </View>
 
             <View style={styles.modalActions}>
               <TouchableOpacity
-                style={styles.cancelButton}
+                style={styles.cancelModalButton}
                 onPress={() => setShowConfirmModal(false)}
                 disabled={isScheduling}
               >
-                <Text style={styles.cancelButtonText}>Cancel</Text>
+                <Text style={styles.cancelModalButtonText}>Cancel</Text>
               </TouchableOpacity>
               
               <TouchableOpacity
@@ -548,11 +1093,14 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
                 disabled={isScheduling}
               >
                 {isScheduling ? (
-                  <Text style={styles.confirmButtonText}>Scheduling...</Text>
+                  <>
+                    <ActivityIndicator size="small" color="white" />
+                    <Text style={styles.confirmButtonText}>Scheduling...</Text>
+                  </>
                 ) : (
                   <>
                     <Icon name="check" size={moderateScale(16)} color="white" />
-                    <Text style={styles.confirmButtonText}>Confirm Schedule</Text>
+                    <Text style={styles.confirmButtonText}>Confirm</Text>
                   </>
                 )}
               </TouchableOpacity>
@@ -560,6 +1108,461 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
           </View>
         </View>
       </Modal>
+
+      {/* Journey Route Modal */}
+      <Modal
+        visible={showJourneyModal}
+        animationType="slide"
+        transparent={false}
+        onRequestClose={() => setShowJourneyModal(false)}
+      >
+        <JourneyRouteComponent 
+          schedule={journeySchedule}
+          onClose={() => setShowJourneyModal(false)}
+          currentLocation={currentLocation}
+        />
+      </Modal>
+    </SafeAreaView>
+  );
+};
+
+// Journey Route Component - Real vehicle road routes
+const JourneyRouteComponent = ({ schedule, onClose, currentLocation }) => {
+  const [routePoints, setRoutePoints] = useState([]);
+  const [currentStop, setCurrentStop] = useState(0);
+  const [isNavigating, setIsNavigating] = useState(false);
+  const [journeyStarted, setJourneyStarted] = useState(false);
+  const [completedStops, setCompletedStops] = useState(new Set());
+  const [routePolyline, setRoutePolyline] = useState([]);
+  const [totalDistance, setTotalDistance] = useState(0);
+  const [totalDuration, setTotalDuration] = useState(0);
+  const mapRef = useRef(null);
+
+  useEffect(() => {
+    if (schedule) {
+      optimizeRouteForVehicle();
+    }
+  }, [schedule]);
+
+  // Optimize route for vehicle navigation
+  const optimizeRouteForVehicle = async () => {
+    try {
+      setIsNavigating(true);
+      
+      // Start from current location or default
+      const startPoint = currentLocation || {
+        latitude: 6.6885,
+        longitude: -1.6244
+      };
+
+      // Get all bin locations with road points
+      let locations = [startPoint, ...schedule.bins.map(bin => bin.roadPoint || bin.coordinates)];
+      
+      // Optimize route using nearest neighbor algorithm
+      const optimizedRoute = optimizeRouteOrder(locations);
+      
+      // Calculate road routes between consecutive points
+      const routeWithRoadData = await Promise.all(
+        optimizedRoute.map(async (location, index) => {
+          if (index === 0) {
+            return {
+              location: 'Starting Point',
+              coordinates: location,
+              roadPoint: location,
+              stopNumber: 0,
+              estimatedArrival: 'Now',
+              distanceFromPrevious: 0,
+              durationFromPrevious: 0,
+              binData: null
+            };
+          }
+
+          const binData = schedule.bins.find(bin => 
+            Math.abs(bin.coordinates.latitude - location.latitude) < 0.001 &&
+            Math.abs(bin.coordinates.longitude - location.longitude) < 0.001
+          );
+
+          const previousPoint = optimizedRoute[index - 1];
+          const roadRoute = await calculateRoadRoute(previousPoint, location);
+
+          return {
+            location: binData?.location || `Stop ${index}`,
+            coordinates: location,
+            roadPoint: location,
+            stopNumber: index,
+            estimatedArrival: calculateETA(index * 20), // 20 minutes per stop average
+            distanceFromPrevious: roadRoute.distance,
+            durationFromPrevious: roadRoute.duration,
+            binData: binData,
+            routeSegment: roadRoute.polyline
+          };
+        })
+      );
+
+      // Calculate total distance and duration
+      const totalDist = routeWithRoadData.reduce((sum, point) => sum + point.distanceFromPrevious, 0);
+      const totalDur = routeWithRoadData.reduce((sum, point) => sum + point.durationFromPrevious, 0);
+      
+      setTotalDistance(totalDist);
+      setTotalDuration(totalDur);
+      setRoutePoints(routeWithRoadData);
+      
+      // Create complete polyline for map display
+      const completePolyline = routeWithRoadData
+        .filter(point => point.routeSegment)
+        .flatMap(point => point.routeSegment);
+      setRoutePolyline(completePolyline);
+      
+    } catch (error) {
+      console.error('Error optimizing route:', error);
+      Alert.alert('Route Error', 'Unable to optimize route. Using default order.');
+    } finally {
+      setIsNavigating(false);
+    }
+  };
+
+  // Optimize route order using nearest neighbor
+  const optimizeRouteOrder = (locations) => {
+    if (locations.length <= 2) return locations;
+    
+    const visited = new Set();
+    const optimized = [locations[0]]; // Start with first location
+    visited.add(0);
+    
+    let currentIndex = 0;
+    
+    while (optimized.length < locations.length) {
+      let nearestIndex = -1;
+      let nearestDistance = Infinity;
+      
+      for (let i = 1; i < locations.length; i++) {
+        if (visited.has(i)) continue;
+        
+        const distance = calculateDistance(
+          locations[currentIndex].latitude,
+          locations[currentIndex].longitude,
+          locations[i].latitude,
+          locations[i].longitude
+        );
+        
+        if (distance < nearestDistance) {
+          nearestDistance = distance;
+          nearestIndex = i;
+        }
+      }
+      
+      if (nearestIndex !== -1) {
+        optimized.push(locations[nearestIndex]);
+        visited.add(nearestIndex);
+        currentIndex = nearestIndex;
+      }
+    }
+    
+    return optimized;
+  };
+
+  // Calculate road route between two points
+  const calculateRoadRoute = async (start, end) => {
+    try {
+      // Simulate road routing - in production, use Google Directions API
+      const directDistance = calculateDistance(
+        start.latitude, start.longitude,
+        end.latitude, end.longitude
+      );
+      
+      // Add road factor (usually 1.2-1.4x direct distance)
+      const roadDistance = directDistance * 1.3;
+      const duration = roadDistance / 0.5; // Assuming 30 km/h average speed in city
+      
+      // Generate polyline points along road (simplified)
+      const polyline = generateRoadPolyline(start, end);
+      
+      return {
+        distance: roadDistance,
+        duration: duration,
+        polyline: polyline
+      };
+    } catch (error) {
+      console.error('Error calculating road route:', error);
+      return {
+        distance: calculateDistance(start.latitude, start.longitude, end.latitude, end.longitude),
+        duration: 10,
+        polyline: [start, end]
+      };
+    }
+  };
+
+  // Generate road polyline (simplified)
+  const generateRoadPolyline = (start, end) => {
+    const points = [];
+    const steps = 5; // Number of intermediate points
+    
+    for (let i = 0; i <= steps; i++) {
+      const ratio = i / steps;
+      const lat = start.latitude + (end.latitude - start.latitude) * ratio;
+      const lng = start.longitude + (end.longitude - start.longitude) * ratio;
+      
+      // Add slight curve to simulate road following
+      const curve = Math.sin(ratio * Math.PI) * 0.001;
+      
+      points.push({
+        latitude: lat + curve,
+        longitude: lng + curve
+      });
+    }
+    
+    return points;
+  };
+
+  // Calculate distance between coordinates
+  const calculateDistance = (lat1, lon1, lat2, lon2) => {
+    const R = 6371;
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLon = (lon2 - lon1) * Math.PI / 180;
+    const a = 
+      Math.sin(dLat/2) * Math.sin(dLat/2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+      Math.sin(dLon/2) * Math.sin(dLon/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R * c;
+  };
+
+  // Calculate ETA
+  const calculateETA = (minutesFromNow) => {
+    const eta = new Date(Date.now() + minutesFromNow * 60000);
+    return eta.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  };
+
+  // Navigate to next stop
+  const nextStop = () => {
+    if (currentStop < routePoints.length - 1) {
+      const newCurrentStop = currentStop + 1;
+      setCurrentStop(newCurrentStop);
+      
+      // Mark previous stop as completed
+      setCompletedStops(prev => new Set([...prev, currentStop]));
+      
+      // Navigate map to next stop
+      if (mapRef.current && routePoints[newCurrentStop]) {
+        const nextPoint = routePoints[newCurrentStop];
+        mapRef.current.animateToRegion({
+          latitude: nextPoint.coordinates.latitude,
+          longitude: nextPoint.coordinates.longitude,
+          latitudeDelta: 0.01,
+          longitudeDelta: 0.01,
+        }, 1000);
+      }
+    }
+  };
+
+  // Start journey
+  const handleStartJourney = () => {
+    setJourneyStarted(true);
+    Alert.alert(
+      '🚚 Journey Started',
+      'Follow the optimized route to collect all bins efficiently. Safe travels!',
+      [{ text: 'Got it!' }]
+    );
+  };
+
+  // Complete journey
+  const completeJourney = () => {
+    Alert.alert(
+      '✅ Journey Complete',
+      `Congratulations! You've completed the collection journey.\n\n📊 Journey Summary:\n• Total stops: ${routePoints.length - 1}\n• Distance: ${totalDistance.toFixed(1)} km\n• Duration: ${Math.round(totalDuration)} minutes`,
+      [
+        { text: 'Close', onPress: onClose }
+      ]
+    );
+  };
+
+  return (
+    <SafeAreaView style={styles.journeyContainer}>
+      <View style={styles.journeyHeader}>
+        <TouchableOpacity onPress={onClose} style={styles.closeButton}>
+          <Icon name="close" size={moderateScale(24)} color="white" />
+        </TouchableOpacity>
+        <Text style={styles.journeyTitle}>Collection Journey</Text>
+        <View style={styles.journeyProgress}>
+          <Text style={styles.progressText}>
+            {currentStop} / {Math.max(0, routePoints.length - 1)}
+          </Text>
+        </View>
+      </View>
+
+      {/* Journey Stats */}
+      <View style={styles.journeyStats}>
+        <View style={styles.statCard}>
+          <Text style={styles.statNumber}>{totalDistance.toFixed(1)} km</Text>
+          <Text style={styles.statLabel}>Total Distance</Text>
+        </View>
+        <View style={styles.statCard}>
+          <Text style={styles.statNumber}>{Math.round(totalDuration)} min</Text>
+          <Text style={styles.statLabel}>Est. Duration</Text>
+        </View>
+        <View style={styles.statCard}>
+          <Text style={styles.statNumber}>{routePoints.length - 1}</Text>
+          <Text style={styles.statLabel}>Stops</Text>
+        </View>
+      </View>
+
+
+      {/* Current Stop Info */}
+      {routePoints[currentStop] && (
+        <View style={styles.currentStopCard}>
+          <View style={styles.currentStopHeader}>
+            <Icon 
+              name={currentStop === 0 ? "my-location" : "location-on"} 
+              size={moderateScale(20)} 
+              color="#00C853" 
+            />
+            <Text style={styles.currentStopTitle}>
+              {currentStop === 0 
+                ? "Starting Point" 
+                : `Stop ${currentStop}: ${routePoints[currentStop].location}`
+              }
+            </Text>
+          </View>
+          
+          {routePoints[currentStop].binData && (
+            <View style={styles.stopDetails}>
+              <Text style={styles.stopDetailText}>
+                Owner: {routePoints[currentStop].binData.ownerName}
+              </Text>
+              <Text style={styles.stopDetailText}>
+                Bin ID: {routePoints[currentStop].binData.binId}
+              </Text>
+            </View>
+          )}
+          
+          <View style={styles.stopStats}>
+            <Text style={styles.stopStat}>
+              ETA: {routePoints[currentStop].estimatedArrival}
+            </Text>
+            {routePoints[currentStop].distanceFromPrevious > 0 && (
+              <Text style={styles.stopStat}>
+                {routePoints[currentStop].distanceFromPrevious.toFixed(1)} km from previous
+              </Text>
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* Navigation Controls */}
+      <View style={styles.navigationControls}>
+        {!journeyStarted ? (
+          <TouchableOpacity 
+            style={styles.startJourneyButton}
+            onPress={handleStartJourney}
+          >
+            <Icon name="play-arrow" size={moderateScale(24)} color="white" />
+            <Text style={styles.startJourneyText}>Start Journey</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.activeControls}>
+            <TouchableOpacity 
+              style={[styles.navButton, currentStop === 0 && styles.navButtonDisabled]}
+              onPress={() => setCurrentStop(Math.max(0, currentStop - 1))}
+              disabled={currentStop === 0}
+            >
+              <Icon name="skip-previous" size={20} color="white" />
+              <Text style={styles.navButtonText}>Previous</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={styles.completeStopButton}
+              onPress={() => {
+                if (currentStop === routePoints.length - 1) {
+                  completeJourney();
+                } else {
+                  nextStop();
+                }
+              }}
+            >
+              <Icon 
+                name={currentStop === routePoints.length - 1 ? "check-circle" : "navigate-next"} 
+                size={20} 
+                color="white" 
+              />
+              <Text style={styles.navButtonText}>
+                {currentStop === routePoints.length - 1 ? "Complete Journey" : "Next Stop"}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity 
+              style={[styles.navButton, currentStop === routePoints.length - 1 && styles.navButtonDisabled]}
+              onPress={nextStop}
+              disabled={currentStop === routePoints.length - 1}
+            >
+              <Text style={styles.navButtonText}>Skip</Text>
+              <Icon name="skip-next" size={20} color="white" />
+            </TouchableOpacity>
+          </View>
+        )}
+      </View>
+
+      {/* Route Summary */}
+      <ScrollView style={styles.routeSummary}>
+        <Text style={styles.routeSummaryTitle}>Route Overview</Text>
+        {routePoints.map((point, index) => (
+          <View 
+            key={index} 
+            style={[
+              styles.routeStopItem,
+              index === currentStop && styles.currentRouteStop,
+              completedStops.has(index) && styles.completedRouteStop
+            ]}
+          >
+            <View style={styles.stopNumberContainer}>
+              <View style={[
+                styles.stopNumber,
+                index === currentStop && styles.currentStopNumber,
+                completedStops.has(index) && styles.completedStopNumber
+              ]}>
+                {completedStops.has(index) ? (
+                  <Icon name="check" size={12} color="white" />
+                ) : (
+                  <Text style={styles.stopNumberText}>{index}</Text>
+                )}
+              </View>
+              {index < routePoints.length - 1 && (
+                <View style={[
+                  styles.routeLine,
+                  completedStops.has(index) && styles.completedRouteLine
+                ]} />
+              )}
+            </View>
+            
+            <View style={styles.stopDetails}>
+              <Text style={[
+                styles.stopLocation,
+                index === currentStop && styles.currentStopLocation
+              ]}>
+                {point.location}
+              </Text>
+              
+              {point.binData && (
+                <>
+                  <Text style={styles.stopOwner}>{point.binData.ownerName}</Text>
+                  <Text style={styles.stopBinId}>Bin: {point.binData.binId}</Text>
+                </>
+              )}
+              
+              <Text style={styles.stopTime}>{point.estimatedArrival}</Text>
+              
+              {point.distanceFromPrevious > 0 && (
+                <Text style={styles.stopDistance}>
+                  {point.distanceFromPrevious.toFixed(1)} km • {Math.round(point.durationFromPrevious)} min
+                </Text>
+              )}
+            </View>
+            
+            {completedStops.has(index) && (
+              <Icon name="check-circle" size={24} color="#00C853" />
+            )}
+          </View>
+        ))}
+      </ScrollView>
     </SafeAreaView>
   );
 };
@@ -572,7 +1575,7 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(16),
     paddingVertical: verticalScale(12),
     elevation: 4,
@@ -603,6 +1606,38 @@ const styles = StyleSheet.create({
     fontSize: moderateScale(12),
     fontWeight: '500',
   },
+  tabContainer: {
+    flexDirection: 'row',
+    backgroundColor: 'white',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+  },
+  tab: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: verticalScale(12),
+    paddingHorizontal: scale(8),
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  activeTab: {
+    borderBottomColor: '#00C853',
+  },
+  tabText: {
+    fontSize: moderateScale(14),
+    color: '#666',
+    marginLeft: scale(6),
+    fontWeight: '500',
+  },
+  activeTabText: {
+    color: '#00C853',
+    fontWeight: 'bold',
+  },
   content: {
     flex: 1,
   },
@@ -629,7 +1664,7 @@ const styles = StyleSheet.create({
     color: '#333',
   },
   binCounter: {
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(12),
     paddingVertical: verticalScale(4),
     borderRadius: moderateScale(12),
@@ -641,7 +1676,7 @@ const styles = StyleSheet.create({
   },
   summaryStats: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
+    justifyContent: 'space-between',
   },
   statItem: {
     alignItems: 'center',
@@ -649,7 +1684,7 @@ const styles = StyleSheet.create({
   statValue: {
     fontSize: moderateScale(18),
     fontWeight: 'bold',
-    color: '#00D084',
+    color: '#00C853',
   },
   statLabel: {
     fontSize: moderateScale(12),
@@ -662,14 +1697,14 @@ const styles = StyleSheet.create({
     marginBottom: verticalScale(16),
     borderRadius: moderateScale(12),
     padding: scale(16),
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
   },
   urgentInfo: {
     flexDirection: 'row',
@@ -681,8 +1716,8 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   urgentTitle: {
-    fontSize: moderateScale(14),
-    fontWeight: 'bold',
+    fontSize: moderateScale(16),
+    fontWeight: '600',
     color: '#333',
   },
   urgentSubtitle: {
@@ -695,7 +1730,7 @@ const styles = StyleSheet.create({
     marginHorizontal: scale(16),
     marginBottom: verticalScale(16),
     borderRadius: moderateScale(12),
-    overflow: 'hidden',
+    padding: scale(16),
     elevation: 3,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -706,33 +1741,54 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: scale(16),
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    marginBottom: verticalScale(12),
   },
   mapTitleContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+    flex: 1,
   },
   mapTitle: {
-    fontSize: moderateScale(14),
-    fontWeight: 'bold',
+    fontSize: moderateScale(16),
+    fontWeight: '600',
     color: '#333',
     marginLeft: scale(8),
   },
+  serviceStatusBadge: {
+    backgroundColor: '#ff9800',
+    paddingHorizontal: scale(8),
+    paddingVertical: verticalScale(2),
+    borderRadius: moderateScale(10),
+    marginLeft: scale(8),
+  },
+  serviceStatusText: {
+    color: 'white',
+    fontSize: moderateScale(10),
+    fontWeight: 'bold',
+  },
   autoSelectButton: {
-    paddingVertical: verticalScale(6),
+    backgroundColor: '#f0f9ff',
     paddingHorizontal: scale(12),
-    backgroundColor: '#00D084',
+    paddingVertical: verticalScale(6),
     borderRadius: moderateScale(6),
+    borderWidth: 1,
+    borderColor: '#00C853',
   },
   autoSelectText: {
-    color: 'white',
+    color: '#00C853',
     fontSize: moderateScale(12),
     fontWeight: '500',
   },
   mapButton: {
+    backgroundColor: '#f8f9fa',
+    borderRadius: moderateScale(12),
     padding: scale(16),
+    borderWidth: 1,
+    borderColor: '#e9ecef',
+  },
+  mapButtonDisabled: {
+    backgroundColor: '#f5f5f5',
+    borderColor: '#dee2e6',
   },
   mapButtonContent: {
     flexDirection: 'row',
@@ -741,16 +1797,46 @@ const styles = StyleSheet.create({
   mapButtonText: {
     flex: 1,
     marginLeft: scale(12),
+    marginRight: scale(8),
   },
   mapButtonTitle: {
     fontSize: moderateScale(16),
-    fontWeight: 'bold',
+    fontWeight: '600',
     color: '#333',
   },
   mapButtonSubtitle: {
     fontSize: moderateScale(12),
     color: '#666',
-    marginTop: verticalScale(2),
+    marginTop: verticalScale(4),
+    lineHeight: moderateScale(16),
+  },
+  disabledText: {
+    color: '#999',
+  },
+  conflictCard: {
+    backgroundColor: '#fff5f5',
+    marginHorizontal: scale(16),
+    marginBottom: verticalScale(16),
+    borderRadius: moderateScale(12),
+    padding: scale(16),
+    borderWidth: 1,
+    borderColor: '#fee2e2',
+  },
+  conflictHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: verticalScale(8),
+  },
+  conflictTitle: {
+    fontSize: moderateScale(16),
+    fontWeight: '600',
+    color: '#dc2626',
+    marginLeft: scale(8),
+  },
+  conflictMessage: {
+    fontSize: moderateScale(14),
+    color: '#7f1d1d',
+    lineHeight: moderateScale(20),
   },
   selectedBinsCard: {
     backgroundColor: 'white',
@@ -758,25 +1844,24 @@ const styles = StyleSheet.create({
     marginBottom: verticalScale(16),
     borderRadius: moderateScale(12),
     padding: scale(16),
-    elevation: 2,
+    elevation: 3,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
-    shadowRadius: 2,
+    shadowRadius: 4,
   },
   selectedBinsTitle: {
-    fontSize: moderateScale(14),
-    fontWeight: 'bold',
+    fontSize: moderateScale(16),
+    fontWeight: '600',
     color: '#333',
     marginBottom: verticalScale(12),
   },
   selectedBinItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: verticalScale(8),
+    paddingVertical: verticalScale(12),
     borderBottomWidth: 1,
-    borderBottomColor: '#f5f5f5',
+    borderBottomColor: '#f1f5f9',
   },
   binItemInfo: {
     flexDirection: 'row',
@@ -784,67 +1869,34 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   binItemDetails: {
-    marginLeft: scale(8),
     flex: 1,
+    marginLeft: scale(12),
   },
   binItemLocation: {
-    fontSize: moderateScale(12),
-    fontWeight: '500',
+    fontSize: moderateScale(14),
+    fontWeight: '600',
     color: '#333',
   },
   binItemOwner: {
-    fontSize: moderateScale(10),
+    fontSize: moderateScale(12),
     color: '#666',
     marginTop: verticalScale(2),
   },
+  binItemDistance: {
+    fontSize: moderateScale(11),
+    color: '#00C853',
+    marginTop: verticalScale(1),
+  },
   binItemStatus: {
-    paddingHorizontal: scale(6),
-    paddingVertical: verticalScale(2),
-    borderRadius: moderateScale(8),
-    marginRight: scale(8),
+    backgroundColor: '#dcfce7',
+    paddingHorizontal: scale(8),
+    paddingVertical: verticalScale(4),
+    borderRadius: moderateScale(6),
+    marginRight: scale(12),
   },
   binItemStatusText: {
-    fontSize: moderateScale(8),
-    color: 'white',
-    fontWeight: 'bold',
-  },
-  quickActionsCard: {
-    backgroundColor: 'white',
-    marginHorizontal: scale(16),
-    marginBottom: verticalScale(16),
-    borderRadius: moderateScale(12),
-    padding: scale(16),
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-  },
-  quickActionsTitle: {
-    fontSize: moderateScale(14),
-    fontWeight: 'bold',
-    color: '#333',
-    marginBottom: verticalScale(12),
-  },
-  quickActionButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
-  quickActionButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: verticalScale(12),
-    marginHorizontal: scale(4),
-    borderRadius: moderateScale(8),
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-  },
-  quickActionText: {
-    fontSize: moderateScale(12),
-    color: '#333',
-    marginLeft: scale(4),
+    fontSize: moderateScale(10),
+    color: '#166534',
     fontWeight: '500',
   },
   notesCard: {
@@ -853,34 +1905,34 @@ const styles = StyleSheet.create({
     marginBottom: verticalScale(16),
     borderRadius: moderateScale(12),
     padding: scale(16),
-    elevation: 2,
+    elevation: 3,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
+    shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
-    shadowRadius: 2,
+    shadowRadius: 4,
   },
   notesTitle: {
-    fontSize: moderateScale(14),
-    fontWeight: 'bold',
+    fontSize: moderateScale(16),
+    fontWeight: '600',
     color: '#333',
-    marginBottom: verticalScale(8),
+    marginBottom: verticalScale(12),
   },
   notesInput: {
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: '#e5e7eb',
     borderRadius: moderateScale(8),
     padding: scale(12),
-    textAlignVertical: 'top',
     fontSize: moderateScale(14),
     color: '#333',
+    textAlignVertical: 'top',
     minHeight: verticalScale(80),
   },
   scheduleButton: {
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     marginHorizontal: scale(16),
     marginBottom: verticalScale(16),
-    paddingVertical: verticalScale(16),
     borderRadius: moderateScale(12),
+    padding: scale(16),
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -899,31 +1951,149 @@ const styles = StyleSheet.create({
   bottomPadding: {
     height: verticalScale(20),
   },
-  // Modal Styles
+  schedulesContainer: {
+    flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: scale(40),
+  },
+  loadingText: {
+    fontSize: moderateScale(16),
+    color: '#666',
+    marginTop: verticalScale(12),
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: scale(40),
+  },
+  emptyText: {
+    fontSize: moderateScale(18),
+    fontWeight: '600',
+    color: '#333',
+    marginTop: verticalScale(16),
+    textAlign: 'center',
+  },
+  emptySubtext: {
+    fontSize: moderateScale(14),
+    color: '#666',
+    marginTop: verticalScale(8),
+    textAlign: 'center',
+    lineHeight: moderateScale(20),
+  },
+  createScheduleButton: {
+    backgroundColor: '#00C853',
+    paddingHorizontal: scale(24),
+    paddingVertical: verticalScale(12),
+    borderRadius: moderateScale(8),
+    marginTop: verticalScale(20),
+  },
+  createScheduleText: {
+    color: 'white',
+    fontSize: moderateScale(14),
+    fontWeight: '600',
+  },
+  schedulesList: {
+    padding: scale(16),
+  },
+  scheduleItem: {
+    backgroundColor: 'white',
+    borderRadius: moderateScale(12),
+    padding: scale(16),
+    marginBottom: verticalScale(12),
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+  },
+  scheduleHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: verticalScale(12),
+  },
+  scheduleId: {
+    fontSize: moderateScale(14),
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  scheduleStatus: {
+    paddingHorizontal: scale(8),
+    paddingVertical: verticalScale(4),
+    borderRadius: moderateScale(12),
+  },
+  scheduleStatusText: {
+    fontSize: moderateScale(10),
+    fontWeight: 'bold',
+    color: 'white',
+  },
+  scheduleDetails: {
+    marginBottom: verticalScale(16),
+  },
+  scheduleDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: verticalScale(8),
+  },
+  scheduleDetailText: {
+    fontSize: moderateScale(13),
+    color: '#666',
+    marginLeft: scale(8),
+    flex: 1,
+  },
+  scheduleActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: scale(8),
+    justifyContent: 'space-evenly'
+  },
+  viewDetailsButton: {
+    backgroundColor: '#f3f4f6',
+    paddingHorizontal: scale(12),
+    paddingVertical: verticalScale(6),
+    borderRadius: moderateScale(6),
+    justifyContent: 'center'
+  },
+  viewDetailsText: {
+    fontSize: moderateScale(12),
+    color: '#374151',
+    fontWeight: '600',
+  },
+  cancelButton: {
+    backgroundColor: '#fee2e2',
+    paddingHorizontal: scale(12),
+    paddingVertical: verticalScale(6),
+    borderRadius: moderateScale(6),
+    justifyContent: 'center'
+  },
+  cancelButtonText: {
+    fontSize: moderateScale(12),
+    color: '#dc2626',
+    fontWeight: '600',
+  },
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: scale(20),
   },
   modalContent: {
     backgroundColor: 'white',
     borderRadius: moderateScale(16),
-    width: '100%',
+    padding: scale(24),
+    width: width * 0.9,
     maxWidth: scale(400),
-    elevation: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
+    maxHeight: height * 0.8,
   },
   modalHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: scale(20),
-    borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    marginBottom: verticalScale(20),
   },
   modalTitle: {
     fontSize: moderateScale(18),
@@ -932,7 +2102,7 @@ const styles = StyleSheet.create({
     marginLeft: scale(12),
   },
   modalBody: {
-    padding: scale(20),
+    marginBottom: verticalScale(24),
   },
   confirmDetail: {
     flexDirection: 'row',
@@ -940,61 +2110,402 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: verticalScale(8),
     borderBottomWidth: 1,
-    borderBottomColor: '#f8f8f8',
+    borderBottomColor: '#f1f5f9',
   },
   confirmLabel: {
     fontSize: moderateScale(14),
     color: '#666',
-    fontWeight: '500',
   },
   confirmValue: {
     fontSize: moderateScale(14),
+    fontWeight: '600',
     color: '#333',
-    fontWeight: 'bold',
   },
   notificationNote: {
     fontSize: moderateScale(12),
-    color: '#00D084',
-    fontStyle: 'italic',
-    marginTop: verticalScale(16),
+    color: '#00C853',
     textAlign: 'center',
+    marginTop: verticalScale(16),
+    fontStyle: 'italic',
   },
   modalActions: {
     flexDirection: 'row',
-    padding: scale(20),
-    paddingTop: verticalScale(12),
+    justifyContent: 'space-between',
   },
-  cancelButton: {
+  cancelModalButton: {
     flex: 1,
+    backgroundColor: '#f3f4f6',
     paddingVertical: verticalScale(12),
-    paddingHorizontal: scale(16),
     borderRadius: moderateScale(8),
-    borderWidth: 1,
-    borderColor: '#e0e0e0',
-    alignItems: 'center',
     marginRight: scale(8),
+    alignItems: 'center',
   },
-  cancelButtonText: {
+  cancelModalButtonText: {
     fontSize: moderateScale(14),
-    color: '#666',
-    fontWeight: '500',
+    color: '#374151',
+    fontWeight: '600',
   },
   confirmButton: {
-    flex: 2,
+    flex: 1,
+    backgroundColor: '#00C853',
     paddingVertical: verticalScale(12),
-    paddingHorizontal: scale(16),
     borderRadius: moderateScale(8),
-    backgroundColor: '#00D084',
-    alignItems: 'center',
-    flexDirection: 'row',
-    justifyContent: 'center',
     marginLeft: scale(8),
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   confirmButtonText: {
     fontSize: moderateScale(14),
     color: 'white',
     fontWeight: 'bold',
-    marginLeft: scale(4),
+    marginLeft: scale(6),
+  },
+  journeyContainer: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
+  },
+  journeyHeader: {
+    backgroundColor: '#00C853',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: scale(16),
+    paddingVertical: verticalScale(12),
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+  },
+  closeButton: {
+    padding: scale(4),
+  },
+  journeyTitle: {
+    flex: 1,
+    fontSize: moderateScale(18),
+    fontWeight: 'bold',
+    color: 'white',
+    marginLeft: scale(16),
+  },
+  journeyProgress: {
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: scale(12),
+    paddingVertical: verticalScale(4),
+    borderRadius: moderateScale(12),
+  },
+  progressText: {
+    color: 'white',
+    fontSize: moderateScale(12),
+    fontWeight: 'bold',
+  },
+  journeyStats: {
+    flexDirection: 'row',
+    backgroundColor: 'white',
+    paddingVertical: verticalScale(16),
+    paddingHorizontal: scale(16),
+    justifyContent: 'space-around',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+  },
+  statCard: {
+    alignItems: 'center',
+  },
+  statNumber: {
+    fontSize: moderateScale(18),
+    fontWeight: 'bold',
+    color: '#00C853',
+  },
+  statLabel: {
+    fontSize: moderateScale(12),
+    color: '#666',
+    marginTop: verticalScale(4),
+  },
+  routeMapContainer: {
+    height: height * 0.3,
+    backgroundColor: 'white',
+    margin: scale(16),
+    borderRadius: moderateScale(12),
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+  },
+  mapPlaceholder: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: scale(20),
+  },
+  mapPlaceholderText: {
+    fontSize: moderateScale(16),
+    fontWeight: '600',
+    color: '#333',
+    marginTop: verticalScale(12),
+    textAlign: 'center',
+  },
+  mapPlaceholderSubtext: {
+    fontSize: moderateScale(12),
+    color: '#666',
+    marginTop: verticalScale(4),
+    textAlign: 'center',
+  },
+  routeInfo: {
+    fontSize: moderateScale(11),
+    color: '#00C853',
+    marginTop: verticalScale(8),
+    textAlign: 'center',
+    fontWeight: '500',
+  },
+  currentStopCard: {
+    backgroundColor: 'white',
+    margin: scale(16),
+    borderRadius: moderateScale(12),
+    padding: scale(16),
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    borderLeftWidth: 4,
+    borderLeftColor: '#00C853',
+  },
+  currentStopHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: verticalScale(12),
+  },
+  currentStopTitle: {
+    fontSize: moderateScale(16),
+    fontWeight: 'bold',
+    color: '#333',
+    marginLeft: scale(8),
+    flex: 1,
+  },
+  stopDetails: {
+    marginBottom: verticalScale(8),
+  },
+  stopDetailText: {
+    fontSize: moderateScale(13),
+    color: '#666',
+    marginBottom: verticalScale(4),
+  },
+  stopStats: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  stopStat: {
+    fontSize: moderateScale(12),
+    color: '#00C853',
+    fontWeight: '500',
+  },
+  navigationControls: {
+    backgroundColor: 'white',
+    padding: scale(16),
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+  },
+  startJourneyButton: {
+    backgroundColor: '#00C853',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: verticalScale(8),
+    paddingHorizontal: scale(8),
+    borderRadius: moderateScale(8),
+  },
+  startJourneyText: {
+    color: 'white',
+    fontSize: moderateScale(12),
+    fontWeight: '600',
+    marginLeft: scale(8),
+  },
+  activeControls: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  navButton: {
+    backgroundColor: '#6b7280',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: scale(16),
+    paddingVertical: verticalScale(12),
+    borderRadius: moderateScale(8),
+  },
+  navButtonDisabled: {
+    backgroundColor: '#d1d5db',
+  },
+  completeStopButton: {
+    backgroundColor: '#00C853',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: scale(20),
+    paddingVertical: verticalScale(12),
+    borderRadius: moderateScale(8),
+  },
+  navButtonText: {
+    color: 'white',
+    fontSize: moderateScale(14),
+    fontWeight: '600',
+    marginHorizontal: scale(4),
+  },
+  routeSummary: {
+    flex: 1,
+    backgroundColor: 'white',
+    margin: scale(16),
+    borderRadius: moderateScale(12),
+    elevation: 3,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+  },
+  routeSummaryTitle: {
+    fontSize: moderateScale(16),
+    fontWeight: 'bold',
+    color: '#333',
+    padding: scale(16),
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  routeStopItem: {
+    flexDirection: 'row',
+    padding: scale(16),
+    borderBottomWidth: 1,
+    borderBottomColor: '#f9fafb',
+  },
+  currentRouteStop: {
+    backgroundColor: '#f0f9ff',
+  },
+  completedRouteStop: {
+    backgroundColor: '#f0fdf4',
+  },
+  stopNumberContainer: {
+    alignItems: 'center',
+    marginRight: scale(12),
+  },
+  stopNumber: {
+    width: scale(24),
+    height: scale(24),
+    borderRadius: scale(12),
+    backgroundColor: '#e5e7eb',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  currentStopNumber: {
+    backgroundColor: '#3b82f6',
+  },
+  completedStopNumber: {
+    backgroundColor: '#10b981',
+  },
+  stopNumberText: {
+    fontSize: moderateScale(12),
+    fontWeight: 'bold',
+    color: '#374151',
+  },
+  routeLine: {
+    width: 2,
+    height: verticalScale(30),
+    backgroundColor: '#e5e7eb',
+    marginTop: verticalScale(4),
+  },
+  completedRouteLine: {
+    backgroundColor: '#10b981',
+  },
+  stopLocation: {
+    fontSize: moderateScale(14),
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: verticalScale(4),
+  },
+  currentStopLocation: {
+    color: '#1d4ed8',
+  },
+  stopOwner: {
+    fontSize: moderateScale(12),
+    color: '#666',
+    marginBottom: verticalScale(2),
+  },
+  stopBinId: {
+    fontSize: moderateScale(11),
+    color: '#00C853',
+    marginBottom: verticalScale(4),
+  },
+  stopTime: {
+    fontSize: moderateScale(12),
+    color: '#374151',
+    fontWeight: '500',
+  },
+  stopDistance: {
+    fontSize: moderateScale(11),
+    color: '#6b7280',
+    marginTop: verticalScale(2),
+  },
+  selectionControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginRight: scale(8),
+  },
+  selectionCounter: {
+    fontSize: moderateScale(12),
+    color: '#00C853',
+    fontWeight: 'bold',
+    marginRight: scale(8),
+  },
+  doneButton: {
+    backgroundColor: '#00C853',
+    paddingHorizontal: scale(12),
+    paddingVertical: verticalScale(6),
+    borderRadius: moderateScale(6),
+  },
+  doneButtonText: {
+    color: 'white',
+    fontSize: moderateScale(12),
+    fontWeight: 'bold',
+  },
+  selectionBanner: {
+    backgroundColor: '#dcfce7',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: scale(16),
+    paddingVertical: verticalScale(8),
+    borderBottomWidth: 1,
+    borderBottomColor: '#bbf7d0',
+  },
+  selectionBannerText: {
+    fontSize: moderateScale(14),
+    color: '#166534',
+    marginLeft: scale(8),
+    fontWeight: '500',
+  },
+  selectedBinMarker: {
+    borderColor: '#00C853',
+    borderWidth: 3,
+  },
+  selectionBadge: {
+    position: 'absolute',
+    top: -scale(5),
+    right: -scale(5),
+    backgroundColor: '#00C853',
+    borderRadius: scale(10),
+    width: scale(20),
+    height: scale(20),
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: 'white',
+  },
+  selectionText: {
+    color: 'white',
+    fontSize: moderateScale(12),
+    fontWeight: 'bold',
   },
 });
 

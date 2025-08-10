@@ -6,7 +6,9 @@ import {
   TouchableOpacity,
   Animated,
   Dimensions,
-  ScrollView
+  ScrollView, 
+  SafeAreaView,
+  StatusBar,
 } from 'react-native';
 import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
@@ -42,6 +44,7 @@ const CollectorSideDrawer = ({ visible, animatedValue, onClose, onNavigate }) =>
   };
 
   return (
+
     <Animated.View
       style={[
         styles.sideDrawer,
@@ -60,7 +63,9 @@ const CollectorSideDrawer = ({ visible, animatedValue, onClose, onNavigate }) =>
         </TouchableOpacity>
       </View>
       
-      <ScrollView style={styles.scrollContainer} showsVerticalScrollIndicator={false}>
+      <ScrollView style={styles.scrollContainer} 
+       contentContainerStyle={{ flexGrow: 1, paddingBottom: verticalScale(40) }}
+       showsVerticalScrollIndicator={false} > 
         <View style={styles.drawerContent}>
           {/* Collector Status */}
           <View style={styles.statusBanner}>
@@ -90,7 +95,7 @@ const CollectorSideDrawer = ({ visible, animatedValue, onClose, onNavigate }) =>
             
             <View style={styles.statsGrid}>
               <View style={styles.statItem}>
-                <MaterialCommunityIcons name="delete-outline" size={moderateScale(24)} color="#00D084" />
+                <MaterialCommunityIcons name="delete-outline" size={moderateScale(24)} color="#00C853" />
                 <Text style={styles.statNumber}>12</Text>
                 <Text style={styles.statLabel}>Bins Collected</Text>
               </View>
@@ -135,10 +140,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(16),
     paddingVertical: verticalScale(14),
-    paddingTop: verticalScale(30), 
+    paddingTop: verticalScale(40), 
   },
   headerContent: {
     flexDirection: 'row',
@@ -157,7 +162,8 @@ const styles = StyleSheet.create({
     padding: scale(8),
   },
   scrollContainer: {
-    flex: 1,
+    flex:1,
+    paddingHorizontal: scale(5),
   },
   drawerContent: {
     paddingTop: verticalScale(16),
@@ -257,7 +263,7 @@ const styles = StyleSheet.create({
   appName: {
     fontSize: moderateScale(14),
     fontWeight: '600',
-    color: '#00D084',
+    color: '#00C853',
     marginBottom: verticalScale(4),
   },
   appVersion: {

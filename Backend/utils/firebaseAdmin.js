@@ -27,12 +27,13 @@ if (!admin.apps.length) {
       credential: admin.credential.cert(serviceAccount),
       // If using Realtime Database, include your databaseURL
       // databaseURL: "https://your-project-id.firebaseio.com",
+      databaseURL: `https://${process.env.FIREBASE_PROJECT_ID}-default-rtdb.firebaseio.com`
     });
     console.log('Firebase Admin SDK initialized successfully.');
   } catch (error) {
     console.error('Error initializing Firebase Admin SDK:');
     console.error('  Message:', error.message);
-    console.error('  Code:', error.code); // May provide more specific error info
+    console.error('  Code:', error.code); 
     console.error(`  Attempted service account path: ${serviceAccountPath}`);
     console.error('  Please ensure:');
     console.error('    1. The path in FIREBASE_SERVICE_ACCOUNT_KEY_PATH in your .env is correct.');

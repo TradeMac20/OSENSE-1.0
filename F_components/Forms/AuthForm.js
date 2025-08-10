@@ -1,4 +1,4 @@
-// frontend/AuthForm.js
+// frontend/AuthForm.js - COMPLETELY FIXED VERSION
 import React, { useState, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, Platform,
@@ -13,10 +13,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth } from '../firebase';
 import { register, login } from '../api/auth';
 
-const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
+const AuthForm = ({ type = 'login', onSubmit, toggleScreen, onShowGuestHome }) => {
   const [showModal, setShowModal] = useState(false);
   const [showEmailVerification, setShowEmailVerification] = useState(false);
   const [isCheckingVerification, setIsCheckingVerification] = useState(false);
+  const [verificationEmailSent, setVerificationEmailSent] = useState(false);
+  const [registrationData, setRegistrationData] = useState(null); // Store registration data
   const isLogin = type === 'login';
   const appLogo = require('./oSense_profile.png');
 
@@ -41,69 +43,169 @@ const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
     checkSeen();
   }, []);
 
+  // Enhanced email verification sending function
   const sendEmailVerification = async (user) => {
     try {
+      console.log('Sending verification email to:', user.email);
+      
+      // Simplified verification email without custom domain
       await user.sendEmailVerification();
-      Alert.alert('Verification Email Sent', 'Please check your email and verify it.');
+      
+      setVerificationEmailSent(true);
+      console.log('Verification email sent successfully');
+      
+      return true;
     } catch (error) {
       console.error('Error sending verification email:', error);
-      Alert.alert('Error', 'Failed to send verification email.');
+      
+      let errorMessage = 'Failed to send verification email. ';
+      if (error.code === 'auth/too-many-requests') {
+        errorMessage += 'Too many requests. Please try again in a few minutes.';
+      } else if (error.code === 'auth/user-token-expired') {
+        errorMessage += 'Session expired. Please try again.';
+      } else if (error.code === 'auth/unauthorized-domain') {
+        errorMessage += 'There is a configuration issue. Please contact support.';
+      } else {
+        errorMessage += 'Please try again or contact support.';
+      }
+      
+      Alert.alert('Email Error', errorMessage);
+      return false;
     }
   };
 
+  // Enhanced verification check function
   const checkEmailVerification = async () => {
+    if (isCheckingVerification) return;
+    
     setIsCheckingVerification(true);
     try {
       const currentUser = auth.currentUser;
       if (!currentUser) {
-        Alert.alert('Error', 'User not found. Please log in again.');
+        Alert.alert('Error', 'User session expired. Please try again.');
         setShowEmailVerification(false);
         return;
       }
 
+      console.log('Checking email verification status...');
+      
+      // Wait a bit for Firebase to update
       await new Promise(resolve => setTimeout(resolve, 2000));
+      
+      // Reload user to get latest verification status
       await currentUser.reload();
+      
+      console.log('Email verified status:', currentUser.emailVerified);
 
       if (currentUser.emailVerified) {
-        let response;
         if (isLogin) {
-          const idToken = await currentUser.getIdToken();
-          response = await login(idToken);
+          // Handle login verification success
+          try {
+            const idToken = await currentUser.getIdToken();
+            const response = await login(idToken);
+            const userData = response?.user || {
+              id: currentUser.uid,
+              name: currentUser.displayName || name || 'User',
+              email: currentUser.email,
+              role: 'consumer',
+              uid: currentUser.uid
+            };
+            
+            Alert.alert('Success', 'Email verified! Logging you in...');
+            setShowEmailVerification(false);
+            onSubmit(userData);
+          } catch (loginError) {
+            console.error('Login error after verification:', loginError);
+            Alert.alert('Login Error', 'Verification successful but login failed. Please try logging in manually.');
+            setShowEmailVerification(false);
+            toggleScreen(); // Go to login screen
+          }
+          
         } else {
-          response = await register({
-            uid: currentUser.uid,
-            username: name,
-            email: currentUser.email,
-            role: role,
-          });
+          // Handle registration verification success
+          try {
+            console.log('Email verified, completing registration with stored data:', registrationData);
+            
+            // Now create the user document in Firestore/backend
+            const response = await register({
+              uid: currentUser.uid,
+              username: registrationData.name,
+              email: currentUser.email,
+              role: registrationData.role,
+            });
+            
+            console.log('Registration completed successfully:', response);
+            
+            Alert.alert(
+              '🎉 Registration Successful!',
+              'Your email has been verified and your account is ready! Please login with your credentials.',
+              [
+                {
+                  text: 'Login Now',
+                  onPress: () => {
+                    setShowEmailVerification(false);
+                    setRegistrationData(null);
+                    toggleScreen(); // Switch to login mode
+                  }
+                }
+              ]
+            );
+          } catch (registerError) {
+            console.error('Registration error after verification:', registerError);
+            Alert.alert(
+              'Registration Issue',
+              'Your email was verified but there was an issue completing registration. Please try logging in or contact support.',
+              [
+                {
+                  text: 'Try Login',
+                  onPress: () => {
+                    setShowEmailVerification(false);
+                    setRegistrationData(null);
+                    toggleScreen();
+                  }
+                }
+              ]
+            );
+          }
         }
-
-        //if (!response || !response.user) throw new Error('Server error');
-        Alert.alert('Success', `${isLogin ? 'Login' : 'Registration'} successful!`);
-        setShowEmailVerification(false);
-        onSubmit(response.user);
       } else {
+        // Email not yet verified
         Alert.alert(
-          'Email Not Verified',
-          'Please verify your email.',
+          'Email Not Verified Yet',
+          'Your email hasn\'t been verified yet. Please check your email (including spam folder) and click the verification link.',
           [
             {
               text: 'Resend Email',
               onPress: () => sendEmailVerification(currentUser),
             },
-            { text: 'I\'ll Check Again' }
+            { 
+              text: 'I\'ll Wait',
+              style: 'cancel'
+            }
           ]
         );
       }
     } catch (error) {
       console.error('Verification check error:', error);
-      Alert.alert('Error', 'Verification failed.');
+      
+      let errorMessage = 'Unable to check verification status. ';
+      if (error.code === 'auth/network-request-failed') {
+        errorMessage += 'Please check your internet connection.';
+      } else if (error.code === 'auth/user-token-expired') {
+        errorMessage += 'Your session has expired. Please try again.';
+      } else {
+        errorMessage += 'Please try again.';
+      }
+      
+      Alert.alert('Verification Error', errorMessage);
     } finally {
       setIsCheckingVerification(false);
     }
   };
 
+  // COMPLETELY REWRITTEN form submission handler
   const handleFormSubmit = async () => {
+    // Validation
     if (!email || !password || (!isLogin && (!name || !role))) {
       Alert.alert('Validation Error', 'Please fill out all required fields.');
       return;
@@ -120,61 +222,147 @@ const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
     }
 
     setIsLoading(true);
+    
     try {
       if (isLogin) {
+        // LOGIN FLOW - Unchanged
+        console.log('Attempting login...');
         const userCredential = await auth.signInWithEmailAndPassword(email, password);
         const user = userCredential.user;
 
         if (!user.emailVerified) {
+          console.log('Email not verified for login, showing verification UI');
+          setVerificationEmailSent(false);
           setShowEmailVerification(true);
           setIsLoading(false);
           return;
         }
 
+        // Email is verified, proceed with login
         const idToken = await user.getIdToken();
         const response = await login(idToken);
-        //if (!response || !response.user) throw new Error('Login failed.');
+        
+        const userData = response?.user || {
+          id: user.uid,
+          name: user.displayName || name || 'User',
+          email: user.email,
+          role: 'consumer',
+          uid: user.uid
+        };
+        
         Alert.alert('Success', 'Logged in successfully!');
-        onSubmit(response.user);
+        onSubmit(userData);
+        
       } else {
-        const userCredential = await auth.createUserWithEmailAndPassword(email, password);
-        const user = userCredential.user;
-        await sendEmailVerification(user);
-        setShowEmailVerification(true);
-      }
-    } catch (error) {
-      console.error('Auth error:', error);
-      let errorMessage = 'Something went wrong. Check your internet connection and try again.';
-      if (error.code) {
-        switch (error.code) {
-          case 'auth/email-already-in-use': errorMessage = 'Email already in use.'; break;
-          case 'auth/invalid-email': errorMessage = 'Invalid email.'; break;
-          case 'auth/weak-password': errorMessage = 'Weak password.'; break;
-          case 'auth/wrong-password':
-          case 'auth/user-not-found': errorMessage = 'Invalid credentials.'; break;
-          case 'auth/network-request-failed': errorMessage = 'Network error.'; break;
-          default: errorMessage = error.message;
+        // REGISTRATION FLOW - COMPLETELY REWRITTEN
+        console.log('Starting registration process...');
+        
+        // Store registration data for later use
+        setRegistrationData({
+          name: name,
+          email: email,
+          role: role
+        });
+        
+        try {
+          // Step 1: Create Firebase Auth user (but don't trigger AuthContext yet)
+          console.log('Creating Firebase auth user...');
+          const userCredential = await auth.createUserWithEmailAndPassword(email, password);
+          const user = userCredential.user;
+          
+          console.log('Firebase user created successfully:', user.uid);
+          
+          // Step 2: Update display name
+          if (name) {
+            await user.updateProfile({
+              displayName: name
+            });
+            console.log('Display name updated');
+          }
+          
+          // Step 3: Send verification email (simplified version)
+          console.log('Sending verification email...');
+          const emailSent = await sendEmailVerification(user);
+          
+          if (emailSent) {
+            // Step 4: Show verification UI immediately
+            console.log('✅ Registration phase complete, showing verification UI');
+            setShowEmailVerification(true);
+            setIsLoading(false); // CRITICAL: Stop loading here
+            
+            // Show success message
+            Alert.alert(
+              '📧 Verification Email Sent!',
+              `We've sent a verification link to ${email}. Please check your email and click the link to verify your account.`,
+              [{ text: 'Got it!' }]
+            );
+          } else {
+            // Email sending failed, but still show verification UI
+            console.log('Email sending failed, but showing verification UI anyway');
+            setVerificationEmailSent(false);
+            setShowEmailVerification(true);
+            setIsLoading(false);
+          }
+          
+        } catch (authError) {
+          console.error('Firebase auth error during registration:', authError);
+          setIsLoading(false);
+          setRegistrationData(null);
+          
+          let errorMessage = 'Registration failed. ';
+          if (authError.code === 'auth/email-already-in-use') {
+            errorMessage = 'An account with this email already exists. Please try logging in instead.';
+          } else if (authError.code === 'auth/weak-password') {
+            errorMessage = 'Password is too weak. Please choose a stronger password.';
+          } else if (authError.code === 'auth/invalid-email') {
+            errorMessage = 'Please enter a valid email address.';
+          } else {
+            errorMessage += authError.message;
+          }
+          
+          Alert.alert('Registration Error', errorMessage);
+          return;
         }
       }
-      Alert.alert('Authentication Error', errorMessage);
-    } finally {
+      
+    } catch (error) {
+      console.error('Unexpected auth error:', error);
       setIsLoading(false);
+      setRegistrationData(null);
+      
+      Alert.alert(
+        'Authentication Error', 
+        'An unexpected error occurred. Please check your internet connection and try again.'
+      );
     }
   };
 
   const handleCancelVerification = () => {
     Alert.alert(
-      'Cancel Verification',
-      `Are you sure? ${isLogin ? 'You won’t be able to log in without verification.' : 'You must verify your email to register.'}`,
+      'Cancel Email Verification',
+      isLogin 
+        ? "You won't be able to log in without verifying your email address."
+        : 'Canceling now will delete your unverified account. Are you sure?',
       [
         { text: 'Continue Verification', style: 'cancel' },
         {
           text: 'Cancel',
           style: 'destructive',
-          onPress: () => {
-            setShowEmailVerification(false);
-            if (!isLogin && auth.currentUser) {
-              auth.currentUser.delete().catch(console.error);
+          onPress: async () => {
+            try {
+              if (!isLogin && auth.currentUser) {
+                // Delete the unverified Firebase user
+                await auth.currentUser.delete();
+                console.log('Unverified user account deleted');
+              }
+              setShowEmailVerification(false);
+              setVerificationEmailSent(false);
+              setRegistrationData(null);
+            } catch (error) {
+              console.error('Error canceling verification:', error);
+              setShowEmailVerification(false);
+              setVerificationEmailSent(false);
+              setRegistrationData(null);
             }
           }
         }
@@ -184,6 +372,13 @@ const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
 
   const handleModalClose = () => setShowModal(false);
 
+  const handleContinueAsGuest = () => {
+    if (onShowGuestHome) {
+      onShowGuestHome();
+    }
+  };
+
+  // EMAIL VERIFICATION UI
   if (showEmailVerification) {
     return (
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.keyboardAvoidingContainer}>
@@ -193,26 +388,69 @@ const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
             <View style={styles.logoContainer}>
               <Image source={appLogo} style={styles.logoImage} resizeMode="contain" />
             </View>
+            
             <View style={styles.verificationContainer}>
-              <Icon name="mail-outline" size={scale(60)} color="#00D084" style={styles.verificationIcon} />
+              <Icon 
+                name={verificationEmailSent ? "mail-outline" : "mail-unread-outline"} 
+                size={scale(60)} 
+                color={verificationEmailSent ? "#00C853" : "#ff9800"} 
+                style={styles.verificationIcon} 
+              />
+              
               <Text style={styles.verificationTitle}>
-                {isLogin ? 'Verify Your Email to Login' : 'Verify Your Email'}
+                {isLogin ? 'Verify Your Email to Continue' : '📧 Check Your Email'}
               </Text>
+              
               <Text style={styles.verificationSubtitle}>
-                {isLogin
-                  ? 'Your email needs to be verified before you can login.'
-                  : 'We\'ve sent a verification link to your email.'}
+                {isLogin 
+                  ? "Your account requires email verification before you can log in."
+                  : "We've sent a verification link to your email address."
+                }
               </Text>
+              
               <Text style={styles.emailText}>{email}</Text>
-              <TouchableOpacity style={styles.button} onPress={checkEmailVerification} disabled={isCheckingVerification}>
-                {isCheckingVerification
-                  ? <ActivityIndicator color="#fff" />
-                  : <Text style={styles.buttonText}>{isLogin ? 'I\'ve Verified - Login' : 'I\'ve Verified'}</Text>}
+              
+              <Text style={styles.verificationInstructions}>
+                📋 Steps to verify:{'\n'}
+                1. Check your email inbox (and spam folder){'\n'}
+                2. Click the verification link in the email{'\n'}
+                3. Come back here and tap "I've Verified"{'\n'}
+                {'\n'}
+                ⏱️ This may take a few minutes to arrive.
+              </Text>
+              
+              <TouchableOpacity 
+                style={styles.button} 
+                onPress={checkEmailVerification} 
+                disabled={isCheckingVerification}
+              >
+                {isCheckingVerification ? (
+                  <View style={styles.loadingContainer}>
+                    <ActivityIndicator color="#fff" size="small" />
+                    <Text style={[styles.buttonText, { marginLeft: 8 }]}>Checking...</Text>
+                  </View>
+                ) : (
+                  <Text style={styles.buttonText}>
+                    ✅ I've Verified My Email
+                  </Text>
+                )}
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.button, styles.secondaryButton]} onPress={() => sendEmailVerification(auth.currentUser)} disabled={isCheckingVerification}>
-                <Text style={[styles.buttonText, styles.secondaryButtonText]}>Resend Verification Email</Text>
+              
+              <TouchableOpacity 
+                style={[styles.button, styles.secondaryButton]} 
+                onPress={() => sendEmailVerification(auth.currentUser)} 
+                disabled={isCheckingVerification}
+              >
+                <Text style={[styles.buttonText, styles.secondaryButtonText]}>
+                  📧 Resend Verification Email
+                </Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.cancelButton} onPress={handleCancelVerification} disabled={isCheckingVerification}>
+              
+              <TouchableOpacity 
+                style={styles.cancelButton} 
+                onPress={handleCancelVerification} 
+                disabled={isCheckingVerification}
+              >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
             </View>
@@ -222,6 +460,7 @@ const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
     );
   }
 
+  // MAIN AUTH FORM UI (unchanged)
   return (
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.keyboardAvoidingContainer}>
       <ScrollView contentContainerStyle={styles.scrollContentContainer} keyboardShouldPersistTaps="handled">
@@ -234,24 +473,66 @@ const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
             </View>
             <Text style={styles.title}>Welcome,</Text>
             <Text style={styles.subtitle}>{isLogin ? 'Login to your account' : 'Create an account to get started'}</Text>
+            
             {!isLogin && (
-              <TextInput placeholder="Enter your name" style={styles.input} value={name} onChangeText={setName} editable={!isLoading} />
+              <TextInput 
+                placeholder="Enter your name" 
+                style={styles.input} 
+                value={name} 
+                onChangeText={setName} 
+                editable={!isLoading}
+                autoCapitalize="words"
+              />
             )}
-            <TextInput placeholder="Enter your email" style={styles.input} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" editable={!isLoading} />
+            
+            <TextInput 
+              placeholder="Enter your email" 
+              style={styles.input} 
+              value={email} 
+              onChangeText={setEmail} 
+              keyboardType="email-address" 
+              autoCapitalize="none" 
+              editable={!isLoading}
+            />
+            
             <View style={styles.passwordInputContainer}>
-              <TextInput placeholder="Enter your password" style={styles.passwordInput} secureTextEntry={!showPassword} value={password} onChangeText={setPassword} editable={!isLoading} />
-              <TouchableOpacity onPress={() => setShowPassword(!showPassword)} style={styles.eyeIconContainer} disabled={isLoading}>
+              <TextInput 
+                placeholder="Enter your password" 
+                style={styles.passwordInput} 
+                secureTextEntry={!showPassword} 
+                value={password} 
+                onChangeText={setPassword} 
+                editable={!isLoading}
+              />
+              <TouchableOpacity 
+                onPress={() => setShowPassword(!showPassword)} 
+                style={styles.eyeIconContainer} 
+                disabled={isLoading}
+              >
                 <Icon name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={scale(20)} color="#999" />
               </TouchableOpacity>
             </View>
+            
             {!isLogin && (
               <View style={styles.passwordInputContainer}>
-                <TextInput placeholder="Confirm your password" style={styles.passwordInput} secureTextEntry={!showConfirmPassword} value={confirmPassword} onChangeText={setConfirmPassword} editable={!isLoading} />
-                <TouchableOpacity onPress={() => setShowConfirmPassword(!showConfirmPassword)} style={styles.eyeIconContainer} disabled={isLoading}>
+                <TextInput 
+                  placeholder="Confirm your password" 
+                  style={styles.passwordInput} 
+                  secureTextEntry={!showConfirmPassword} 
+                  value={confirmPassword} 
+                  onChangeText={setConfirmPassword} 
+                  editable={!isLoading}
+                />
+                <TouchableOpacity 
+                  onPress={() => setShowConfirmPassword(!showConfirmPassword)} 
+                  style={styles.eyeIconContainer} 
+                  disabled={isLoading}
+                >
                   <Icon name={showConfirmPassword ? 'eye-off-outline' : 'eye-outline'} size={scale(20)} color="#999" />
                 </TouchableOpacity>
               </View>
             )}
+            
             {!isLogin && (
               <View style={styles.pickerContainer}>
                 <RNPickerSelect
@@ -268,12 +549,37 @@ const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
                 />
               </View>
             )}
-            <TouchableOpacity style={styles.button} onPress={handleFormSubmit} disabled={isLoading}>
-              {isLoading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{isLogin ? 'Login' : 'Create Account'}</Text>}
+            
+            <TouchableOpacity 
+              style={styles.button} 
+              onPress={handleFormSubmit} 
+              disabled={isLoading}
+            >
+              {isLoading ? (
+                <View style={styles.loadingContainer}>
+                  <ActivityIndicator color="#fff" size="small" />
+                  <Text style={[styles.buttonText, { marginLeft: 8 }]}>
+                    {isLogin ? 'Signing In...' : 'Creating Account...'}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={styles.buttonText}>{isLogin ? 'Login' : 'Create Account'}</Text>
+              )}
             </TouchableOpacity>
+            
+            <TouchableOpacity 
+              style={[styles.button, styles.guestButton]} 
+              onPress={handleContinueAsGuest} 
+              disabled={isLoading}
+            >
+              <Text style={[styles.buttonText, styles.guestButtonText]}>Continue as Guest</Text>
+            </TouchableOpacity>
+
             <Text style={styles.footer}>
               {isLogin ? `Don't have an account? ` : 'Already have an account? '}
-              <Text style={styles.link} onPress={toggleScreen}>{isLogin ? 'Register' : 'Login'}</Text>
+              <Text style={styles.link} onPress={toggleScreen}>
+                {isLogin ? 'Register' : 'Login'}
+              </Text>
             </Text>
           </View>
         </TouchableWithoutFeedback>
@@ -282,9 +588,7 @@ const AuthForm = ({ type = 'login', onSubmit, toggleScreen }) => {
   );
 };
 
-// Add your styles here...
-// (keep your existing `styles` and `pickerSelectStyles` definitions)
-
+// Enhanced styles
 const styles = StyleSheet.create({
   keyboardAvoidingContainer: { 
     flex: 1, 
@@ -354,7 +658,7 @@ const styles = StyleSheet.create({
     marginBottom: verticalScale(12), 
   },
   button: { 
-    backgroundColor: '#00D084', 
+    backgroundColor: '#00C853', 
     paddingVertical: verticalScale(12), 
     borderRadius: scale(8), 
     marginTop: verticalScale(8), 
@@ -366,14 +670,28 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: scale(10),
   },
+  loadingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guestButton: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: '#00C853',
+    marginTop: verticalScale(12),
+  },
+  guestButtonText: {
+    color: '#00C853',
+  },
   secondaryButton: {
     backgroundColor: 'transparent',
     borderWidth: 1,
-    borderColor: '#00D084',
+    borderColor: '#00C853',
     marginTop: verticalScale(12),
   },
   secondaryButtonText: {
-    color: '#00D084',
+    color: '#00C853',
   },
   footer: { 
     textAlign: 'center', 
@@ -381,10 +699,10 @@ const styles = StyleSheet.create({
     fontSize: scale(14), 
   },
   link: { 
-    color: '#00D084', 
+    color: '#00C853', 
     fontWeight: 'bold', 
   },
-  // Email verification styles
+  // Enhanced verification styles
   verificationContainer: {
     alignItems: 'center',
     paddingHorizontal: scale(20),
@@ -393,7 +711,7 @@ const styles = StyleSheet.create({
     marginBottom: verticalScale(20),
   },
   verificationTitle: {
-    fontSize: scale(24),
+    fontSize: scale(22),
     fontWeight: 'bold',
     textAlign: 'center',
     marginBottom: verticalScale(10),
@@ -410,14 +728,20 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     textAlign: 'center',
     marginBottom: verticalScale(15),
-    color: '#00D084',
+    color: '#00C853',
   },
   verificationInstructions: {
     fontSize: scale(14),
-    textAlign: 'center',
-    marginBottom: verticalScale(30),
-    color: '#777',
+    textAlign: 'left',
+    marginBottom: verticalScale(40),
+    color: '#555',
     lineHeight: scale(20),
+    paddingHorizontal: scale(10),
+    backgroundColor: '#f8f8f8',
+    padding: scale(15),
+    borderRadius: scale(8),
+    borderLeftWidth: 4,
+    borderLeftColor: '#00C853',
   },
   cancelButton: {
     marginTop: verticalScale(20),
@@ -425,18 +749,9 @@ const styles = StyleSheet.create({
   },
   cancelButtonText: {
     color: '#999',
-    fontSize: scale(18),
+    fontSize: scale(16),
     textAlign: 'center',
     fontWeight: "bold"
-  },
-  troubleshootButton: {
-    backgroundColor: 'transparent',
-    borderWidth: 1,
-    borderColor: '#999',
-    marginTop: verticalScale(12),
-  },
-  troubleshootButtonText: {
-    color: '#999',
   },
 });
 

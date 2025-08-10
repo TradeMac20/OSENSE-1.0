@@ -130,7 +130,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#00D084',
+    backgroundColor: '#00C853',
     paddingHorizontal: scale(16),
     paddingVertical: verticalScale(14),
     paddingTop: verticalScale(30), 
@@ -239,7 +239,7 @@ const styles = StyleSheet.create({
   appName: {
     fontSize: moderateScale(14),
     fontWeight: '600',
-    color: '#00D084',
+    color: '#00C853',
     marginBottom: verticalScale(4),
   },
   appVersion: {

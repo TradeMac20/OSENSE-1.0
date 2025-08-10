@@ -205,7 +205,7 @@ const SearchBar = forwardRef(({ onNavigate, onSearchStateChange }, ref) => {
             <Icon
               name="search"
               size={moderateScale(20)}
-              color={searchQuery.trim() ? '#00D084' : '#666'}
+              color={searchQuery.trim() ? '#00C853' : '#666'}
             />
           </TouchableOpacity>
 
@@ -277,7 +277,7 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   searchContainerFocused: {
-    borderColor: '#00D084',
+    borderColor: '#00C853',
     elevation: 4,
   },
   searchInput: {
