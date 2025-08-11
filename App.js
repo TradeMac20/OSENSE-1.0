@@ -162,13 +162,7 @@ const AuthenticatedApp = () => {
   // Show loading while initializing
   if (isInitializing || binsLoading) {
     return (
-      <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#00C853" />
-        <Text style={styles.loadingText}>
-          {isInitializing ? 'Setting up your account...' : 'Loading your bins...'}
-        </Text>
-        <Text style={styles.loadingSubText}>Please wait</Text>
-      </View>
     );
   }
 

@@ -157,9 +157,7 @@ const CollectorHomeScreen = ({ onLogout }) => {
       console.error('Error updating profile image:', error);
       Alert.alert('Error', 'Failed to update profile image');
     }
-  }, [userData?.id, saveUserData]); // FIXED: Depend on userData.id only
-
-  // FIXED: Depend on userData.id only
+  }, [userData?.id, saveUserData]); 
 
   // FIXED: Stable collector stats update
   const updateCollectorStats = useCallback(async (statsUpdate) => {
@@ -200,11 +198,10 @@ const CollectorHomeScreen = ({ onLogout }) => {
   // FIXED: Simplified keyboard handling with cleanup
   useEffect(() => {
     const keyboardDidShowListener = Keyboard.addListener('keyboardDidShow', () => {
-      // Additional keyboard show handling if needed
     });
     
     const keyboardDidHideListener = Keyboard.addListener('keyboardDidHide', () => {
-      // Additional keyboard hide handling if needed
+     
     });
 
     return () => {

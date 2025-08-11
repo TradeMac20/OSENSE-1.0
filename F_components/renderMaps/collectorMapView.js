@@ -10,7 +10,8 @@ import {
   StatusBar,
   Modal,
   Animated,
-  Linking
+  Linking,
+  TextInput
 } from 'react-native';
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps';
 import { Polyline } from 'react-native-maps';
@@ -52,6 +53,7 @@ const CollectorIntegratedBinMap = ({
     getBinById,
     getBinsByLocation,
     getBinFillLevel,
+    updateBinFillLevel,
     getMultipleBinsFillLevels,
     initializeData,
     authToken: binContextToken
@@ -122,6 +124,9 @@ const CollectorIntegratedBinMap = ({
   const [realTimePolyline, setRealTimePolyline] = useState([]);
   const [userBearing, setUserBearing] = useState(0);
   const [passedPolylinePoints, setPassedPolylinePoints] = useState(new Set());
+  const [showFinalDestinationModal, setShowFinalDestinationModal] = useState(false);
+  const [finalDestination, setFinalDestination] = useState(null);
+  const [tempFinalDestination, setTempFinalDestination] = useState(null);
 
   // Constants
   const NOTIFICATION_STORAGE_KEY = '@bin_notifications';
@@ -867,8 +872,24 @@ const CollectorIntegratedBinMap = ({
         {
           text: 'Mark Collected',
           style: 'default',
-          onPress: () => {
+          onPress: async () => {
             setCompletedStops(prev => new Set([...prev, currentJourneyStop]));
+            setBinFillLevels(prev => ({
+                ...prev,
+                [binKey]: 'empty'
+              }));
+
+            const updateResult = await updateBinFillLevel(bin.binId, 0, bin.capacity);
+
+            if (!updateResult.success) {
+              throw new Error(updateResult.message || 'Failed to update bin status');
+            }
+            
+            //Save to local storage
+            const updatedLevels = { ...binFillLevels, [binKey]: 'empty' };
+            await saveBinFillLevels(updatedLevels);
+            
+            console.log('Bin marked as empty successfully:', updateResult);
             
             // Move to next stop
             if (currentJourneyStop < selectedBinsForPickup.length - 1) {
@@ -1012,7 +1033,7 @@ const CollectorIntegratedBinMap = ({
           setShowBottomSheet(true);
         });
       }
-    }, [binFillLevels, getRandomLastEmptied, binSelectionMode, journeyMode, selectedBinsForPickup, maxBinSelection, currentLocation, calculateDistance, currentJourneyStop.getBinFillLevel]);
+    }, [binFillLevels, getRandomLastEmptied, binSelectionMode, journeyMode, selectedBinsForPickup, maxBinSelection, currentLocation, calculateDistance, currentJourneyStop.getBinFillLevel, updateBinFillLevel]);
 
   // Navigate map to specific location
   const navigateToLocation = useCallback((location, region = null) => {
@@ -1033,72 +1054,150 @@ const CollectorIntegratedBinMap = ({
     setShowScheduleModal(true);
   }, []);
 
-  // Handle navigation from schedule pickup to map
-  const handleNavigateToMap = useCallback((params) => {
-  console.log('Navigate to map with params:', params);
   
-  if (params.mode === 'selection') {
-    // Selection mode for bin picking (existing code)
-    setBinSelectionMode(true);
-    setMaxBinSelection(params.maxSelection || 7);
-    setSelectedBinsForPickup(params.selectedBins || []);
-    
-    setShowScheduleModal(false);
-    
-    if (params.targetLocation) {
-      navigateToLocation(params.targetLocation);
-    }
-    
-    Alert.alert(
-      'Bin Selection Mode',
-      'Tap on bins to select them for pickup. Tap "Done" when finished selecting.',
-      [{ text: 'Got it!' }]
-    );
-  } else if (params.mode === 'journey') {
-    // Journey mode with Google Maps navigation
-    setJourneyMode(true);
-    setJourneySchedule(params.schedule);
-    setSelectedBinsForPickup(params.bins || []);
-    setCurrentJourneyStop(0);
-    setCompletedStops(new Set());
-    setCurrentStepIndex(0);
-    
-    setShowScheduleModal(false);
-    
-    // Generate Google Maps route
-    generateJourneyPolyline(params.bins, params.currentLocation);
-    
-    // Navigate to first stop
-    if (params.bins && params.bins.length > 0) {
-      navigateToLocation({
-        latitude: parseFloat(params.bins[0].coordinates.latitude),
-        longitude: parseFloat(params.bins[0].coordinates.longitude)
-      });
-    }
 
-    addSchedulingMessage({
-      title: '🚚 Collection Journey Started',
-      message: `Started collection journey with ${params.bins?.length || 0} bins scheduled`,
-      scheduleId: params.schedule?.id,
-      binIds: params.bins?.map(bin => bin.binId) || [],
-      priority: 'normal'
-    });
-    
-    Alert.alert(
-      '🚚 Navigation Ready',
-      'Follow the blue route for turn-by-turn directions to collect all scheduled bins.',
-      [
-        { 
-          text: 'Start Navigation', 
-          onPress: () => {
-            setIsNavigating(true);
-            console.log('Turn-by-turn navigation started');
-          }
-        }
-      ]
+  //Final destination marker
+  const FinalDestinationMarker = useCallback(() => {
+    if (!journeyMode || !finalDestination) return null;
+
+    return (
+      <Marker
+        coordinate={{
+          latitude: finalDestination.latitude,
+          longitude: finalDestination.longitude
+        }}
+        title="Final Destination"
+        description={finalDestination.name}
+      >
+        <View style={styles.finalDestinationMarker}>
+          <Icon name="flag" size={24} color="#ff4444" />
+          <Text style={styles.finalDestinationText}>END</Text>
+        </View>
+      </Marker>
     );
-  }
-}, [navigateToLocation, generateJourneyPolyline, addSchedulingMessage]);
+  }, [journeyMode, finalDestination]);
+
+  const FinalDestinationModal = useCallback(() => {
+    const [customLat, setCustomLat] = useState('');
+    const [customLng, setCustomLng] = useState('');
+    const [customName, setCustomName] = useState('');
+
+    const handleSaveCustomDestination = () => {
+      if (!customLat || !customLng || !customName) {
+        Alert.alert('Error', 'Please fill in all fields');
+        return;
+      }
+
+      const lat = parseFloat(customLat);
+      const lng = parseFloat(customLng);
+
+      if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+        Alert.alert('Error', 'Please enter valid coordinates');
+        return;
+      }
+
+      setFinalDestination({
+        latitude: lat,
+        longitude: lng,
+        name: customName,
+        type: 'custom'
+      });
+
+      setShowFinalDestinationModal(false);
+      setCustomLat('');
+      setCustomLng('');
+      setCustomName('');
+    };
+
+    return (
+      <Modal
+        visible={showFinalDestinationModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowFinalDestinationModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.finalDestinationModal}>
+            <View style={styles.modalHeader}>
+              <Text style={styles.modalTitle}>Custom Final Destination</Text>
+              <TouchableOpacity
+                onPress={() => setShowFinalDestinationModal(false)}
+                style={styles.closeButton}
+              >
+                <Icon name="close" size={24} color="#333" />
+              </TouchableOpacity>
+            </View>
+            
+            <View style={styles.modalBody}>
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Location Name</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={customName}
+                  onChangeText={setCustomName}
+                  placeholder="e.g., Main Depot, Office, Home"
+                  placeholderTextColor="#999"
+                />
+              </View>
+              
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Latitude</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={customLat}
+                  onChangeText={setCustomLat}
+                  placeholder="e.g., 6.6885"
+                  placeholderTextColor="#999"
+                  keyboardType="numeric"
+                />
+              </View>
+              
+              <View style={styles.inputGroup}>
+                <Text style={styles.inputLabel}>Longitude</Text>
+                <TextInput
+                  style={styles.textInput}
+                  value={customLng}
+                  onChangeText={setCustomLng}
+                  placeholder="e.g., -1.6244"
+                  placeholderTextColor="#999"
+                  keyboardType="numeric"
+                />
+              </View>
+              
+              <TouchableOpacity 
+                style={styles.getCurrentLocationButton}
+                onPress={() => {
+                  if (currentLocation) {
+                    setCustomLat(currentLocation.latitude.toString());
+                    setCustomLng(currentLocation.longitude.toString());
+                    setCustomName('Current Location');
+                  }
+                }}
+              >
+                <Icon name="my-location" size={20} color="#00C853" />
+                <Text style={styles.getCurrentLocationText}>Use Current Location</Text>
+              </TouchableOpacity>
+            </View>
+            
+            <View style={styles.modalFooter}>
+              <TouchableOpacity 
+                style={styles.cancelButton}
+                onPress={() => setShowFinalDestinationModal(false)}
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity 
+                style={styles.saveButton}
+                onPress={handleSaveCustomDestination}
+              >
+                <Text style={styles.saveButtonText}>Save Destination</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+    );
+  }, [showFinalDestinationModal, currentLocation]);
 
 const updateRealTimePolyline = useCallback((userLocation) => {
   if (!journeyPolyline.length || !userLocation) return;
@@ -1164,6 +1263,44 @@ const updateRealTimePolyline = useCallback((userLocation) => {
     setRemainingDistance(`${remainingDistance.toFixed(1)} km`);
     }
   }, [journeyPolyline, calculateDistance]);
+
+const selectFinalDestination = useCallback(() => {
+  Alert.alert(
+    'Select Final Destination',
+    'Choose where you want to end your collection journey:',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Use Current Location',
+        onPress: () => {
+          if (currentLocation) {
+            setFinalDestination({
+              latitude: currentLocation.latitude,
+              longitude: currentLocation.longitude,
+              name: 'Current Location',
+              type: 'current'
+            });
+          }
+        }
+      },
+      {
+        text: 'Depot/Office',
+        onPress: () => {
+          setFinalDestination({
+            latitude: 6.6885, // Kumasi center - replace with actual depot coordinates
+            longitude: -1.6244,
+            name: 'Collection Depot',
+            type: 'depot'
+          });
+        }
+      },
+      {
+        text: 'Custom Location',
+        onPress: () => setShowFinalDestinationModal(true)
+      }
+    ]
+  );
+}, [currentLocation]);
 
 
 useEffect(() => {
@@ -1324,6 +1461,14 @@ useEffect(() => {
     
     try {
       setIsNavigating(true);
+      // Show immediate loading state for navigation
+      // setNavigationInstructions([{
+      //   instruction: "Calculating route... Please wait",
+      //   distance: "Loading...",
+      //   duration: "Loading...",
+      //   maneuver: 'straight'
+      // }]);
+    setCurrentStepIndex(0);
       const start = startLocation || currentLocation || kumasiCenter;
       
       // Create waypoints array
@@ -1423,6 +1568,98 @@ useEffect(() => {
     }
   }, [currentLocation]);
 
+  // Handle navigation from schedule pickup to map
+  const handleNavigateToMapEnhanced = useCallback((params) => {
+    console.log('Navigate to map with params:', params);
+    
+    if (params.mode === 'selection') {
+      // Selection mode for bin picking (existing code)
+      setBinSelectionMode(true);
+      setMaxBinSelection(params.maxSelection || 7);
+      setSelectedBinsForPickup(params.selectedBins || []);
+      
+      setShowScheduleModal(false);
+      
+      if (params.targetLocation) {
+        navigateToLocation(params.targetLocation);
+      }
+      
+      Alert.alert(
+        'Bin Selection Mode',
+        'Tap on bins to select them for pickup. Tap "Done" when finished selecting.',
+        [{ text: 'Got it!' }]
+      );
+    } else if (params.mode === 'journey') {
+      // Check if final destination is set, if not prompt user to select
+      if (!finalDestination) {
+        Alert.alert(
+          'Final Destination Required',
+          'Please select where you want to end your collection journey.',
+          [
+            { text: 'Select Now', onPress: selectFinalDestination }
+          ]
+        );
+        return;
+      }
+
+      // Journey mode with Google Maps navigation
+      setJourneyMode(true);
+      setJourneySchedule(params.schedule);
+      setSelectedBinsForPickup(params.bins || []);
+      setCurrentJourneyStop(0);
+      setCompletedStops(new Set());
+      setCurrentStepIndex(0);
+      
+      setShowScheduleModal(false);
+      
+      // Generate Google Maps route with final destination
+      const binsWithFinalDestination = [...(params.bins || [])];
+      if (finalDestination) {
+        binsWithFinalDestination.push({
+          binId: 'final_destination',
+          location: finalDestination.name,
+          coordinates: {
+            latitude: finalDestination.latitude.toString(),
+            longitude: finalDestination.longitude.toString()
+          },
+          isFinalDestination: true
+        });
+      }
+      
+      generateJourneyPolyline(binsWithFinalDestination, params.currentLocation);
+      
+      // Navigate to first stop
+      if (params.bins && params.bins.length > 0) {
+        navigateToLocation({
+          latitude: parseFloat(params.bins[0].coordinates.latitude),
+          longitude: parseFloat(params.bins[0].coordinates.longitude)
+        });
+      }
+
+      addSchedulingMessage({
+        title: '🚚 Collection Journey Started',
+        message: `Started collection journey with ${params.bins?.length || 0} bins scheduled. Final destination: ${finalDestination.name}`,
+        scheduleId: params.schedule?.id,
+        binIds: params.bins?.map(bin => bin.binId) || [],
+        priority: 'normal'
+      });
+      
+      Alert.alert(
+        '🚚 Navigation Ready',
+        `Journey route created with final destination: ${finalDestination.name}`,
+        [
+          { 
+            text: 'Start Navigation', 
+            onPress: () => {
+              setIsNavigating(true);
+              console.log('Turn-by-turn navigation started');
+            }
+          }
+        ]
+      );
+    }
+  }, [navigateToLocation, generateJourneyPolyline, addSchedulingMessage, finalDestination, selectFinalDestination]);
+
   const generateSimplePolyline = useCallback((bins, startLocation) => {
     const start = startLocation || currentLocation || kumasiCenter;
     const points = [start];
@@ -1478,7 +1715,7 @@ useEffect(() => {
   );
   
   // More aggressive instruction advancement (within 25 meters instead of 50)
-  if (distanceToNext < 0.025) {
+  if (!isCompleted && distanceToNext < 0.025) {
     const nextStepIndex = currentStepIndex + 1;
     
     if (nextStepIndex < navigationInstructions.length) {
@@ -1725,38 +1962,43 @@ useEffect(() => {
     setAllUnreadCount(unreadCount);
   }, [unreadCount]);
 
-  // Memoized bin markers
+// 1. Fix the binMarkers useMemo to use correct journey indexing
   const binMarkers = useMemo(() => {
-  return binLocations.map((bin, index) => {
-    const binKey = bin.id || bin._id || bin.binId;
-    const currentFillLevel = binFillLevels[binKey] || 'empty';
-    const isSelected = selectedBinsForPickup.some(b => (b.id || b._id || b.binId) === binKey);
-    const isCompleted = journeyMode && completedStops.has(index);
-    const isCurrent = journeyMode && currentJourneyStop === index;
-    
-    const coordinate = {
-      latitude: parseFloat(bin.latitude),
-      longitude: parseFloat(bin.longitude),
-    };
-    
-    if (isNaN(coordinate.latitude) || isNaN(coordinate.longitude)) {
-      console.warn(`Invalid coordinates for bin ${bin.binId}:`, bin);
-      return null;
-    }
-    
-    return (
-      <Marker
-        key={`marker-${binKey}`}
-        coordinate={coordinate}
-        onPress={() => handleBinPress(bin)}
-      >
-        <View style={[
-          styles.binMarker, 
-          { backgroundColor: getBinColor(currentFillLevel) },
-          binSelectionMode && isSelected && styles.selectedBinMarker,
-          journeyMode && isCurrent && styles.currentJourneyMarker,
-          journeyMode && isCompleted && styles.completedJourneyMarker
-        ]}>
+    return binLocations.map((bin, index) => {
+      const binKey = bin.id || bin._id || bin.binId;
+      const currentFillLevel = binFillLevels[binKey] || 'empty';
+      const isSelected = selectedBinsForPickup.some(b => (b.id || b._id || b.binId) === binKey);
+      
+      // FIX: Find the correct journey index for this bin
+      const journeyIndex = journeyMode ? 
+        selectedBinsForPickup.findIndex(b => (b.id || b._id || b.binId) === binKey) : -1;
+      const isInJourney = journeyIndex !== -1;
+      const isCompleted = journeyMode && completedStops.has(journeyIndex);
+      const isCurrent = journeyMode && currentJourneyStop === journeyIndex;
+      
+      const coordinate = {
+        latitude: parseFloat(bin.latitude),
+        longitude: parseFloat(bin.longitude),
+      };
+      
+      if (isNaN(coordinate.latitude) || isNaN(coordinate.longitude)) {
+        console.warn(`Invalid coordinates for bin ${bin.binId}:`, bin);
+        return null;
+      }
+      
+      return (
+        <Marker
+          key={`marker-${binKey}`}
+          coordinate={coordinate}
+          onPress={() => handleBinPress(bin)}
+        >
+          <View style={[
+            styles.binMarker, 
+            { backgroundColor: getBinColor(currentFillLevel) },
+            binSelectionMode && isSelected && styles.selectedBinMarker,
+            journeyMode && isCurrent && styles.currentJourneyMarker,
+            journeyMode && isCompleted && styles.completedJourneyMarker
+          ]}>
             <Text style={styles.binIcon}>
               {journeyMode && isCompleted ? '✅' : '🗑️'}
             </Text>
@@ -1770,9 +2012,18 @@ useEffect(() => {
                 <Text style={styles.selectionText}>✓</Text>
               </View>
             )}
-            {journeyMode && isCurrent && (
-              <View style={styles.currentStopBadge}>
-                <Text style={styles.currentStopText}>{currentJourneyStop + 1}</Text>
+            {/* FIX: Only show journey numbers for bins that are actually in the journey */}
+            {journeyMode && isInJourney && (
+              <View style={[
+                isCurrent ? styles.currentStopBadge : styles.journeyStopBadge,
+                isCompleted && styles.completedStopBadge
+              ]}>
+                <Text style={[
+                  isCurrent ? styles.currentStopText : styles.journeyStopText,
+                  isCompleted && styles.completedStopText
+                ]}>
+                  {journeyIndex + 1}
+                </Text>
               </View>
             )}
           </View>
@@ -1780,7 +2031,9 @@ useEffect(() => {
       );
     }).filter(Boolean);
   }, [binLocations.length, binFillLevels, handleBinPress, getBinColor, binSelectionMode, journeyMode, selectedBinsForPickup, completedStops, currentJourneyStop]);
-
+  
+  
+ 
   // Initial setup
   useEffect(() => {
     let mounted = true;
@@ -1853,6 +2106,7 @@ useEffect(() => {
             Please wait while we load your information
           </Text>
         </View>
+    
       </SafeAreaView>
     );
   }
@@ -1976,6 +2230,7 @@ useEffect(() => {
         >
           {/* Current Location Marker - Use component */}
           <CurrentLocationMarker />
+          <FinalDestinationMarker />
 
           {/* Passed route (gray/completed) */}
           {journeyMode && passedPolylinePoints.size > 0 && (
@@ -2120,7 +2375,7 @@ useEffect(() => {
         >
           <SchedulePickup 
             goBack={handleSchedulePickupClose}
-            navigateToMap={handleNavigateToMap}
+            navigateToMap={handleNavigateToMapEnhanced}
             selectedBinsFromMap={selectedBinsForPickup}
           />
         </Modal>
@@ -2145,6 +2400,10 @@ useEffect(() => {
           />
         </Modal>
       )}
+
+      {/* ADD THE FINAL DESTINATION MODAL HERE */}
+      <FinalDestinationModal />
+
 
       {/* Bottom Sheet */}
       <BottomSheet
@@ -2652,6 +2911,126 @@ const styles = StyleSheet.create({
     borderRightColor: 'transparent',
     borderBottomColor: '#4285F4',
     transform: [{ rotate: '0deg' }], // Will be overridden by parent rotation
+  },
+  journeyStopBadge: {
+    position: 'absolute',
+    top: -8,
+    right: -8,
+    backgroundColor: '#4285F4',
+    borderRadius: 12,
+    minWidth: 24,
+    height: 24,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 2,
+    borderColor: '#fff',
+  },
+  journeyStopText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: 'bold',
+  },
+  completedStopBadge: {
+    backgroundColor: '#22c55e',
+  },
+  completedStopText: {
+    color: '#fff',
+  },
+  finalDestinationModal: {
+    backgroundColor: '#fff',
+    borderRadius: 15,
+    width: '90%',
+    maxHeight: '70%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.25,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  inputGroup: {
+    marginBottom: 20,
+  },
+  inputLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#333',
+    marginBottom: 8,
+  },
+  textInput: {
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderRadius: 10,
+    padding: 15,
+    fontSize: 16,
+    color: '#333',
+    backgroundColor: '#fff',
+  },
+  getCurrentLocationButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f0f8f0',
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#00C853',
+    marginTop: 10,
+  },
+  getCurrentLocationText: {
+    marginLeft: 8,
+    fontSize: 14,
+    color: '#00C853',
+    fontWeight: '500',
+  },
+  modalFooter: {
+    flexDirection: 'row',
+    padding: 20,
+    borderTopWidth: 1,
+    borderTopColor: '#eee',
+    gap: 10,
+  },
+  cancelButton: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
+    padding: 15,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  cancelButtonText: {
+    color: '#666',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  saveButton: {
+    flex: 1,
+    backgroundColor: '#00C853',
+    padding: 15,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  saveButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  finalDestinationMarker: {
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    borderRadius: 20,
+    padding: 8,
+    borderWidth: 2,
+    borderColor: '#ff4444',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.3,
+    shadowRadius: 4,
+    elevation: 5,
+  },
+  finalDestinationText: {
+    fontSize: 10,
+    fontWeight: 'bold',
+    color: '#ff4444',
+    marginTop: 2,
   },
 });
 

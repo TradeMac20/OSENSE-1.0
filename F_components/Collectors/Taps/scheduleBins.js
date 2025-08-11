@@ -651,6 +651,306 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
     </View>
   );
 
+  // Marking completed schedules
+
+  const markScheduleAsCompleted = useCallback(async (scheduleId) => {
+    Alert.alert(
+      'Mark as Completed',
+      'Are you sure you want to mark this schedule as completed? This action will notify all bin owners that their bins have been collected.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Mark Complete',
+          style: 'default',
+          onPress: async () => {
+            try {
+              const updatedSchedules = mySchedules.map(schedule =>
+                schedule.id === scheduleId
+                  ? { 
+                      ...schedule, 
+                      status: 'completed', 
+                      completedAt: new Date().toISOString(),
+                      completedBy: user.userName || user.name || user.username
+                    }
+                  : schedule
+              );
+              
+              setMySchedules(updatedSchedules);
+              await AsyncStorage.setItem(
+                `${SCHEDULES_STORAGE_KEY}_${user.id}`, 
+                JSON.stringify(updatedSchedules)
+              );
+              
+              // Update active schedules index
+              const activeSchedules = updatedSchedules.filter(s => 
+                s.status === 'scheduled' || s.status === 'in-progress'
+              );
+              await AsyncStorage.setItem(ACTIVE_SCHEDULES_KEY, JSON.stringify(activeSchedules));
+              
+              // Get the completed schedule for notifications
+              const completedSchedule = updatedSchedules.find(s => s.id === scheduleId);
+              
+              if (completedSchedule) {
+                // Send notifications to bin owners about completion
+                const notificationPromises = completedSchedule.bins.map(bin => 
+                  Promise.all([
+                    sendPushNotification(
+                      '✅ Waste Collection Completed',
+                      `Your bin at ${bin.location} has been collected successfully. Thank you!`,
+                      { 
+                        scheduleId: scheduleId, 
+                        binId: bin.binId, 
+                        type: 'pickup_completed',
+                        completedAt: new Date().toISOString()
+                      }
+                    ),
+                    sendInAppNotification({
+                      type: 'pickup_completed',
+                      title: '✅ Waste Collection Completed',
+                      message: `Your bin at ${bin.location} has been collected by ${completedSchedule.collectorName}. Collection completed at ${new Date().toLocaleTimeString()}. Thank you for using our service!`,
+                      scheduleId: scheduleId,
+                      binId: bin.binId,
+                      priority: 'high',
+                      completedAt: new Date().toISOString(),
+                      collectorName: completedSchedule.collectorName
+                    })
+                  ])
+                );
+                
+                await Promise.all(notificationPromises);
+                
+                Alert.alert(
+                  '✅ Schedule Completed!',
+                  `Schedule #${scheduleId.slice(-8)} has been marked as completed.\n\n📱 Notifications sent to all ${completedSchedule.bins.length} bin owners.\n\n📊 Collection Summary:\n• Bins collected: ${completedSchedule.totalBins}\n• Completed by: ${completedSchedule.collectorName}\n• Completion time: ${new Date().toLocaleString()}`,
+                  [
+                    {
+                      text: 'Generate Report',
+                      onPress: () => generateCompletionReport(completedSchedule)
+                    },
+                    { text: 'OK' }
+                  ]
+                );
+              } else {
+                Alert.alert('✅ Schedule Completed', 'The schedule has been marked as completed successfully.');
+              }
+              
+            } catch (error) {
+              console.error('Error marking schedule as completed:', error);
+              Alert.alert('Error', 'Failed to mark schedule as completed. Please try again.');
+            }
+          }
+        }
+      ]
+    );
+  }, [mySchedules, user, sendPushNotification, sendInAppNotification]);
+
+  // Delete schedule function (for cancelled schedules)
+  const deleteSchedule = useCallback(async (scheduleId) => {
+    Alert.alert(
+      '🗑️ Delete Schedule',
+      'Are you sure you want to permanently delete this cancelled schedule? This action cannot be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete Permanently',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const scheduleToDelete = mySchedules.find(s => s.id === scheduleId);
+              
+              const updatedSchedules = mySchedules.filter(schedule => schedule.id !== scheduleId);
+              
+              setMySchedules(updatedSchedules);
+              await AsyncStorage.setItem(
+                `${SCHEDULES_STORAGE_KEY}_${user.id}`, 
+                JSON.stringify(updatedSchedules)
+              );
+              
+              // Update active schedules index
+              const activeSchedules = updatedSchedules.filter(s => 
+                s.status === 'scheduled' || s.status === 'in-progress'
+              );
+              await AsyncStorage.setItem(ACTIVE_SCHEDULES_KEY, JSON.stringify(activeSchedules));
+              
+              // Send deletion confirmation notification
+              if (scheduleToDelete) {
+                await sendInAppNotification({
+                  type: 'schedule_deleted',
+                  title: '🗑️ Schedule Deleted',
+                  message: `Cancelled schedule #${scheduleId.slice(-8)} has been permanently deleted from your records.`,
+                  scheduleId: scheduleId,
+                  priority: 'normal',
+                  deletedAt: new Date().toISOString()
+                });
+              }
+              
+              Alert.alert(
+                '✅ Schedule Deleted',
+                `Schedule #${scheduleId.slice(-8)} has been permanently removed from your records.`
+              );
+              
+            } catch (error) {
+              console.error('Error deleting schedule:', error);
+              Alert.alert('Error', 'Failed to delete schedule. Please try again.');
+            }
+          }
+        }
+      ]
+    );
+  }, [mySchedules, user.id, sendInAppNotification]);
+
+  // Generate completion report function
+  const generateCompletionReport = useCallback((schedule) => {
+    const completionTime = schedule.completedAt ? new Date(schedule.completedAt) : new Date();
+    const scheduledTime = new Date(schedule.scheduledDate);
+    const timeDifference = completionTime - scheduledTime;
+    const hoursLate = Math.round(timeDifference / (1000 * 60 * 60));
+    
+    const reportData = {
+      scheduleId: schedule.id,
+      collectorName: schedule.collectorName,
+      scheduledDate: schedule.scheduledDate,
+      completedDate: schedule.completedAt,
+      totalBins: schedule.totalBins,
+      estimatedDuration: schedule.estimatedDuration,
+      isUrgent: schedule.isUrgent,
+      notes: schedule.notes,
+      timingStatus: hoursLate > 24 ? 'Late' : hoursLate < -2 ? 'Early' : 'On Time',
+      hoursVariance: Math.abs(hoursLate),
+      binDetails: schedule.bins
+    };
+    
+    const reportText = `
+  📋 COLLECTION COMPLETION REPORT
+  ═══════════════════════════════
+
+  🆔 Schedule ID: #${schedule.id.slice(-8)}
+  👤 Collector: ${schedule.collectorName}
+  📅 Scheduled: ${new Date(schedule.scheduledDate).toLocaleString()}
+  ✅ Completed: ${completionTime.toLocaleString()}
+  ⏱️ Status: ${reportData.timingStatus} ${hoursLate !== 0 ? `(${Math.abs(hoursLate)}h ${hoursLate > 0 ? 'late' : 'early'})` : ''}
+
+  📊 COLLECTION SUMMARY
+  ═══════════════════════════════
+  🗑️ Total Bins Collected: ${schedule.totalBins}
+  ⏳ Estimated Duration: ${schedule.estimatedDuration}
+  🚨 Priority: ${schedule.isUrgent ? 'URGENT' : 'Normal'}
+
+  📍 BIN LOCATIONS COLLECTED
+  ═══════════════════════════════
+  ${schedule.bins.map((bin, index) => 
+    `${index + 1}. ${bin.location}\n   Owner: ${bin.ownerName}\n   Bin ID: ${bin.binId}`
+  ).join('\n\n')}
+
+  ${schedule.notes ? `\n📝 NOTES\n═══════════════════════════════\n${schedule.notes}` : ''}
+
+  Generated: ${new Date().toLocaleString()}
+    `;
+    
+    Alert.alert(
+      '📋 Completion Report',
+      reportText,
+      [
+        { 
+          text: 'Share Report',
+          onPress: () => {
+            // Here you could implement sharing functionality
+            console.log('Report data:', reportData);
+            Alert.alert('Share Report', 'Report sharing functionality can be implemented here.');
+          }
+        },
+        { text: 'Close' }
+      ]
+    );
+  }, []);
+
+  // Reschedule from cancelled function
+  const rescheduleFromCancelled = useCallback((cancelledSchedule) => {
+    Alert.alert(
+      'Reschedule Collection',
+      `Do you want to create a new schedule based on the cancelled schedule #${cancelledSchedule.id.slice(-8)}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Reschedule',
+          onPress: () => {
+            // Pre-populate the schedule form with cancelled schedule data
+            setSelectedBins(cancelledSchedule.bins || []);
+            setNotes(cancelledSchedule.notes || '');
+            setUrgentPickup(cancelledSchedule.isUrgent || false);
+            
+            // Switch to schedule tab
+            setActiveTab('schedule');
+            
+            Alert.alert(
+              '📋 Schedule Pre-populated',
+              'The schedule form has been filled with data from the cancelled schedule. You can modify it as needed before confirming.',
+              [{ text: 'OK' }]
+            );
+          }
+        }
+      ]
+    );
+  }, []);
+
+  // Bulk delete cancelled schedules function
+  const bulkDeleteCancelledSchedules = useCallback(async () => {
+    const cancelledSchedules = mySchedules.filter(schedule => schedule.status === 'cancelled');
+    
+    if (cancelledSchedules.length === 0) {
+      Alert.alert('No Cancelled Schedules', 'There are no cancelled schedules to delete.');
+      return;
+    }
+    
+    Alert.alert(
+      '🗑️ Delete All Cancelled Schedules',
+      `Are you sure you want to permanently delete all ${cancelledSchedules.length} cancelled schedules? This action cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: `Delete ${cancelledSchedules.length} Schedules`,
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              const updatedSchedules = mySchedules.filter(schedule => schedule.status !== 'cancelled');
+              
+              setMySchedules(updatedSchedules);
+              await AsyncStorage.setItem(
+                `${SCHEDULES_STORAGE_KEY}_${user.id}`, 
+                JSON.stringify(updatedSchedules)
+              );
+              
+              // Update active schedules index
+              const activeSchedules = updatedSchedules.filter(s => 
+                s.status === 'scheduled' || s.status === 'in-progress'
+              );
+              await AsyncStorage.setItem(ACTIVE_SCHEDULES_KEY, JSON.stringify(activeSchedules));
+              
+              // Send bulk deletion notification
+              await sendInAppNotification({
+                type: 'bulk_delete',
+                title: '🗑️ Bulk Deletion Completed',
+                message: `${cancelledSchedules.length} cancelled schedules have been permanently deleted from your records.`,
+                priority: 'normal',
+                deletedCount: cancelledSchedules.length,
+                deletedAt: new Date().toISOString()
+              });
+              
+              Alert.alert(
+                '✅ Bulk Deletion Completed',
+                `Successfully deleted ${cancelledSchedules.length} cancelled schedules.`
+              );
+              
+            } catch (error) {
+              console.error('Error deleting cancelled schedules:', error);
+              Alert.alert('Error', 'Failed to delete cancelled schedules. Please try again.');
+            }
+          }
+        }
+      ]
+    );
+  }, [mySchedules, user.id, sendInAppNotification]);
+
   // Render schedule item
   const renderScheduleItem = ({ item }) => (
   <View style={styles.scheduleItem}>
@@ -677,6 +977,26 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
         </Text>
       </View>
       
+      {/* Show completion date if completed */}
+      {item.status === 'completed' && item.completedAt && (
+        <View style={styles.scheduleDetailRow}>
+          <Icon name="check-circle" size={16} color="#10b981" />
+          <Text style={[styles.scheduleDetailText, { color: '#10b981' }]}>
+            Completed: {new Date(item.completedAt).toLocaleDateString()} at {new Date(item.completedAt).toLocaleTimeString()}
+          </Text>
+        </View>
+      )}
+      
+      {/* Show cancellation date if cancelled */}
+      {item.status === 'cancelled' && item.cancelledAt && (
+        <View style={styles.scheduleDetailRow}>
+          <Icon name="cancel" size={16} color="#ef4444" />
+          <Text style={[styles.scheduleDetailText, { color: '#ef4444' }]}>
+            Cancelled: {new Date(item.cancelledAt).toLocaleDateString()} at {new Date(item.cancelledAt).toLocaleTimeString()}
+          </Text>
+        </View>
+      )}
+      
       {item.notes && (
         <View style={styles.scheduleDetailRow}>
           <Icon name="note" size={16} color="#666" />
@@ -686,34 +1006,173 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
     </View>
 
     <View style={styles.scheduleActions}>
+      {/* Actions for scheduled items */}
       {item.status === 'scheduled' && (
         <>
           <TouchableOpacity 
             style={styles.viewDetailsButton}
             onPress={() => viewScheduleDetails(item)}
           >
+            <Icon name="report" size={16} color="black" />
             <Text style={styles.viewDetailsText}>View Details</Text>
           </TouchableOpacity>
           
           <TouchableOpacity 
             style={styles.startJourneyButton}
-            onPress={() => startJourney(item)} // This will now navigate to map
+            onPress={() => startJourney(item)}
           >
             <Icon name="navigation" size={16} color="white" />
             <Text style={styles.startJourneyText}>Start Journey</Text>
           </TouchableOpacity>
           
           <TouchableOpacity 
+            style={styles.markCompleteButton}
+            onPress={() => markScheduleAsCompleted(item.id)}
+          >
+            <Icon name="check-circle" size={14} color="white" />
+            <Text style={styles.markCompleteText}>Mark Complete</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
             style={styles.cancelButton}
             onPress={() => cancelSchedule(item.id)}
           >
+            <Icon name="close" size={moderateScale(16)} color="red" />
             <Text style={styles.cancelButtonText}>Cancel</Text>
           </TouchableOpacity>
         </>
       )}
+      
+      {/* Actions for in-progress items */}
+      {item.status === 'in-progress' && (
+        <>
+          <TouchableOpacity 
+            style={styles.viewDetailsButton}
+            onPress={() => viewScheduleDetails(item)}
+          >
+            <Icon name="report" size={16} color="black" />
+            <Text style={styles.viewDetailsText}>View Details</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.continueJourneyButton}
+            onPress={() => startJourney(item)}
+          >
+            <Icon name="navigation" size={16} color="white" />
+            <Text style={styles.continueJourneyText}>Continue Journey</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.markCompleteButton}
+            onPress={() => markScheduleAsCompleted(item.id)}
+          >
+            <Icon name="check-circle" size={16} color="white" />
+            <Text style={styles.markCompleteText}>Mark Complete</Text>
+          </TouchableOpacity>
+        </>
+      )}
+      
+      {/* Actions for completed items */}
+      {item.status === 'completed' && (
+        <>
+          <TouchableOpacity 
+            style={styles.viewDetailsButton}
+            onPress={() => viewScheduleDetails(item)}
+          >
+            <Icon name="report" size={16} color="black" />
+            <Text style={styles.viewDetailsText}>View Details</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.generateReportButton}
+            onPress={() => generateCompletionReport(item)}
+          >
+            <Icon name="description" size={16} color="#00C853" />
+            <Text style={styles.generateReportText}>Generate Report</Text>
+          </TouchableOpacity>
+        </>
+      )}
+      
+      {/* Actions for cancelled items */}
+      {item.status === 'cancelled' && (
+        <View style ={{ flexDirection: 'row', alignSelf: 'center'}} >
+          <TouchableOpacity 
+            style={styles.viewDetailsButton}
+            onPress={() => viewScheduleDetails(item)}
+          >
+            <Icon name="report" size={16} color="black" />
+            <Text style={styles.viewDetailsText}>View Details</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.deleteButton}
+            onPress={() => deleteSchedule(item.id)}
+          >
+            <Icon name="delete" size={16} color="white" />
+            <Text style={styles.deleteButtonText}>Delete</Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={styles.rescheduleButton}
+            onPress={() => rescheduleFromCancelled(item)}
+          >
+            <Icon name="refresh" size={16} color="#00C853" />
+            <Text style={styles.rescheduleButtonText}>Reschedule</Text>
+          </TouchableOpacity>
+        </View>
+      )}
     </View>
   </View>
-);
+  );
+
+  const renderSchedulesHeader = useCallback(() => {
+  const scheduleCounts = mySchedules.reduce((counts, schedule) => {
+    counts[schedule.status] = (counts[schedule.status] || 0) + 1;
+    return counts;
+  }, {});
+  
+  const cancelledCount = scheduleCounts.cancelled || 0;
+  const completedCount = scheduleCounts.completed || 0;
+  
+  return (
+    <View style={styles.schedulesHeader}>
+      <View style={styles.scheduleCountsContainer}>
+        <View style={styles.scheduleCountItem}>
+          <Text style={styles.scheduleCountNumber}>{scheduleCounts.scheduled || 0}</Text>
+          <Text style={styles.scheduleCountLabel}>Scheduled</Text>
+        </View>
+        <View style={styles.scheduleCountItem}>
+          <Text style={styles.scheduleCountNumber}>{scheduleCounts['in-progress'] || 0}</Text>
+          <Text style={styles.scheduleCountLabel}>In Progress</Text>
+        </View>
+        <View style={styles.scheduleCountItem}>
+          <Text style={[styles.scheduleCountNumber, { color: '#10b981' }]}>{completedCount}</Text>
+          <Text style={styles.scheduleCountLabel}>Completed</Text>
+        </View>
+        <View style={styles.scheduleCountItem}>
+          <Text style={[styles.scheduleCountNumber, { color: '#ef4444' }]}>{cancelledCount}</Text>
+          <Text style={styles.scheduleCountLabel}>Cancelled</Text>
+        </View>
+      </View>
+      
+      {/* Bulk Actions */}
+      {cancelledCount > 0 && (
+        <View style={styles.bulkActionsContainer}>
+          <TouchableOpacity 
+            style={styles.bulkDeleteButton}
+            onPress={bulkDeleteCancelledSchedules}
+          >
+            <Icon name="delete-sweep" size={16} color="white" />
+            <Text style={styles.bulkDeleteText}>
+              Clear {cancelledCount} Cancelled
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
+    </View>
+  );
+  }, [mySchedules, bulkDeleteCancelledSchedules]);
+
 
   // Get status style
   const getStatusStyle = (status) => {
@@ -749,6 +1208,43 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
       ]
     );
   };
+
+  //My Schedule tab rendering
+  const renderMySchedulesTab = useCallback(() => (
+    <View style={styles.schedulesContainer}>
+      {isLoadingSchedules ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color="#00C853" />
+          <Text style={styles.loadingText}>Loading schedules...</Text>
+        </View>
+      ) : mySchedules.length === 0 ? (
+        <View style={styles.emptyContainer}>
+          <Icon name="event-note" size={64} color="#ccc" />
+          <Text style={styles.emptyText}>No Schedules Yet</Text>
+          <Text style={styles.emptySubtext}>
+            Create your first pickup schedule to see it here
+          </Text>
+          <TouchableOpacity 
+            style={styles.createScheduleButton}
+            onPress={() => setActiveTab('schedule')}
+          >
+            <Text style={styles.createScheduleText}>Create Schedule</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
+        <>
+          {renderSchedulesHeader()}
+          <FlatList
+            data={mySchedules}
+            renderItem={renderScheduleItem}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.schedulesList}
+            showsVerticalScrollIndicator={false}
+          />
+        </>
+      )}
+    </View>
+  ), [isLoadingSchedules, mySchedules, renderSchedulesHeader, renderScheduleItem]);
 
   // Cancel schedule
   const cancelSchedule = async (scheduleId) => {
@@ -1015,13 +1511,16 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
               </TouchableOpacity>
             </View>
           ) : (
-            <FlatList
-              data={mySchedules}
-              renderItem={renderScheduleItem}
-              keyExtractor={(item) => item.id}
-              contentContainerStyle={styles.schedulesList}
-              showsVerticalScrollIndicator={false}
-            />
+            <>
+              {renderSchedulesHeader()}
+              <FlatList
+                data={mySchedules}
+                renderItem={renderScheduleItem}
+                keyExtractor={(item) => item.id}
+                contentContainerStyle={styles.schedulesList}
+                showsVerticalScrollIndicator={false}
+              />
+            </>
           )}
         </View>
       )}
@@ -2053,20 +2552,23 @@ const styles = StyleSheet.create({
     justifyContent: 'space-evenly'
   },
   viewDetailsButton: {
+    flexDirection: 'row',
     backgroundColor: '#f3f4f6',
-    paddingHorizontal: scale(12),
+    paddingHorizontal: scale(15),
     paddingVertical: verticalScale(6),
     borderRadius: moderateScale(6),
-    justifyContent: 'center'
+    justifyContent: 'center',
   },
   viewDetailsText: {
     fontSize: moderateScale(12),
     color: '#374151',
     fontWeight: '600',
+    marginLeft: scale(5),
   },
   cancelButton: {
+    flexDirection: 'row',
     backgroundColor: '#fee2e2',
-    paddingHorizontal: scale(12),
+    paddingHorizontal: scale(24),
     paddingVertical: verticalScale(6),
     borderRadius: moderateScale(6),
     justifyContent: 'center'
@@ -2075,6 +2577,8 @@ const styles = StyleSheet.create({
     fontSize: moderateScale(12),
     color: '#dc2626',
     fontWeight: '600',
+    marginLeft: scale(5),
+    
   },
   modalOverlay: {
     flex: 1,
@@ -2324,7 +2828,7 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: moderateScale(12),
     fontWeight: '600',
-    marginLeft: scale(8),
+    marginLeft: scale(5),
   },
   activeControls: {
     flexDirection: 'row',
@@ -2506,6 +3010,128 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: moderateScale(12),
     fontWeight: 'bold',
+  },
+  markCompleteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#10b981',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    marginHorizontal: 4,
+  },
+  markCompleteText: {
+    color: 'white',
+    fontSize: 12,
+    fontWeight: '500',
+    marginLeft: 4,
+  },
+  continueJourneyButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f59e0b',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    marginHorizontal: 4,
+  },
+  continueJourneyText: {
+    color: 'white',
+    fontSize: 12,
+    fontWeight: '500',
+    marginLeft: 4,
+  },
+  deleteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ef4444',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    marginHorizontal: 4,
+  },
+  deleteButtonText: {
+    color: 'white',
+    fontSize: 12,
+    fontWeight: '500',
+    marginLeft: 4,
+  },
+  generateReportButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f3f4f6',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    marginHorizontal: 4,
+    borderWidth: 1,
+    borderColor: '#00C853',
+  },
+  generateReportText: {
+    color: '#00C853',
+    fontSize: 12,
+    fontWeight: '500',
+    marginLeft: 4,
+  },
+  rescheduleButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f3f4f6',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 6,
+    marginHorizontal: 4,
+    borderWidth: 1,
+    borderColor: '#00C853',
+  },
+  rescheduleButtonText: {
+    color: '#00C853',
+    fontSize: 12,
+    fontWeight: '500',
+    marginLeft: 4,
+  },
+  schedulesHeader: {
+    backgroundColor: 'white',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e5e7eb',
+  },
+  scheduleCountsContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-around',
+    marginBottom: 12,
+  },
+  scheduleCountItem: {
+    alignItems: 'center',
+  },
+  scheduleCountNumber: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#1f2937',
+  },
+  scheduleCountLabel: {
+    fontSize: 12,
+    color: '#6b7280',
+    marginTop: 2,
+  },
+  bulkActionsContainer: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+  },
+  bulkDeleteButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#ef4444',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  bulkDeleteText: {
+    color: 'white',
+    fontSize: 14,
+    fontWeight: '500',
+    marginLeft: 6,
   },
 });
 
