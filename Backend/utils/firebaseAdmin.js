@@ -138,8 +138,6 @@ module.exports = {
 };
 
 // =====================================
-// Alternative initialization for production
-// =====================================
 // If you prefer to use environment variables instead of service account file:
 
 /*
@@ -166,9 +164,9 @@ if (!admin.apps.length) {
             databaseURL: `https://${process.env.FIREBASE_PROJECT_ID}-default-rtdb.firebaseio.com`
         });
         
-        console.log('✅ Firebase Admin SDK initialized with environment variables');
+        console.log(' Firebase Admin SDK initialized with environment variables');
     } catch (error) {
-        console.error('❌ Firebase initialization failed:', error);
+        console.error(' Firebase initialization failed:', error);
         process.exit(1);
     }
 }

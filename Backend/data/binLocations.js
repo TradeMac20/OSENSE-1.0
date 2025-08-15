@@ -7,3 +7,4 @@ module.exports = [
 ];
 // This module exports an array of bin locations with their IDs and coordinates
 // The coordinates are in latitude and longitude format
+// These locations were used in testing routing accuracy

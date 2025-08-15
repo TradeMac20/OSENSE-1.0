@@ -8,7 +8,7 @@ const authRoutes = require('./routes/authRoutes');
 const floydRoutes = require('./routes/floydRoutes');
 const floydPathRoutes = require('./routes/floydPathRoutes');
 const binRoutes = require('./routes/binRoutes');
-const fcmRoutes = require('./routes/fcmRoutes'); // Add FCM routes
+const fcmRoutes = require('./routes/fcmRoutes'); 
 require('dotenv').config();
 const path = require('path');
 require('./utils/firebaseAdmin'); // Initialize Firebase Admin SDK
