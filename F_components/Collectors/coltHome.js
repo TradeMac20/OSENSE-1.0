@@ -257,7 +257,7 @@ const CollectorHomeScreen = ({ onLogout }) => {
       default:
         break;
     }
-  }, []); // FIXED: Empty deps since it only calls other stable functions
+  }, []); 
 
   const handleSearchStateChange = useCallback((focused) => {
     setSearchFocused(focused);

@@ -112,6 +112,7 @@ const CollectorIntegratedBinMap = ({
   const [journeyPolyline, setJourneyPolyline] = useState([]);
   const [currentJourneyStop, setCurrentJourneyStop] = useState(0);
   const [completedStops, setCompletedStops] = useState(new Set());
+  const [isCompleted, setIsCompleted] = useState(false);
 
   //Google maps integration
   const [currentRoute, setCurrentRoute] = useState(null);
@@ -764,7 +765,7 @@ const CollectorIntegratedBinMap = ({
   const completeJourney = useCallback(() => {
     Alert.alert(
       '🎉 Journey Completed!',
-      `Congratulations! You've completed the collection journey.\n\n📊 Summary:\n• Bins collected: ${completedStops.size + 1}\n• Total stops: ${selectedBinsForPickup.length}`,
+      `Congratulations! You've completed the collection journey.\n\n📊 Summary:\n• Bins collected: ${completedStops.size}\n• Total stops: ${selectedBinsForPickup.length}`,
       [
         {
           text: 'Finish',
@@ -892,19 +893,31 @@ const CollectorIntegratedBinMap = ({
             console.log('Bin marked as empty successfully:', updateResult);
             
             // Move to next stop
-            if (currentJourneyStop < selectedBinsForPickup.length - 1) {
-              const nextStop = currentJourneyStop + 1;
-              setCurrentJourneyStop(nextStop);
-              
-              // Navigate to next bin
-              const nextBin = selectedBinsForPickup[nextStop];
-              navigateToLocation({
-                latitude: parseFloat(nextBin.coordinates.latitude),
-                longitude: parseFloat(nextBin.coordinates.longitude)
-              });
-            } else {
-              // Journey complete
-              completeJourney();
+           // In the journey completion check, change this:
+              if (currentJourneyStop < selectedBinsForPickup.length - 1) {
+
+              // To this (add a check to exclude final destination):
+              const actualBins = selectedBinsForPickup.filter(bin => !bin.isFinalDestination);
+              if (currentJourneyStop < actualBins.length - 1) {
+                const nextStop = currentJourneyStop + 1;
+                setCurrentJourneyStop(nextStop);
+                
+                // Navigate to next bin
+                const nextBin = actualBins[nextStop];
+                // ... rest of navigation logic
+              } else {
+                // All bins collected, now navigate to final destination if it exists
+                if (finalDestination) {
+                  navigateToLocation({
+                    latitude: finalDestination.latitude,
+                    longitude: finalDestination.longitude
+                  });
+                  // Show message that bins are complete, heading to final destination
+                  Alert.alert('Bins Collected!', 'All bins collected. Heading to final destination.');
+                } else {
+                  completeJourney();
+                }
+              }
             }
           }
         }
@@ -1287,8 +1300,8 @@ const selectFinalDestination = useCallback(() => {
         text: 'Depot/Office',
         onPress: () => {
           setFinalDestination({
-            latitude: 6.6885, // Kumasi center - replace with actual depot coordinates
-            longitude: -1.6244,
+            latitude: 6.66729, // Kumasi center - replace with actual depot coordinates
+            longitude: -1.5619,
             name: 'Collection Depot',
             type: 'depot'
           });
@@ -1461,6 +1474,7 @@ useEffect(() => {
     
     try {
       setIsNavigating(true);
+      setIsCompleted(false);
       // Show immediate loading state for navigation
       // setNavigationInstructions([{
       //   instruction: "Calculating route... Please wait",
@@ -1716,9 +1730,11 @@ useEffect(() => {
   
   // More aggressive instruction advancement (within 25 meters instead of 50)
   if (!isCompleted && distanceToNext < 0.025) {
+    setIsCompleted(true);
     const nextStepIndex = currentStepIndex + 1;
     
     if (nextStepIndex < navigationInstructions.length) {
+      setIsCompleted(false);
       setCurrentStepIndex(nextStepIndex);
       const nextInstruction = navigationInstructions[nextStepIndex];
       

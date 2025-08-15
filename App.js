@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+// App.js - FIXED VERSION - Prevents double bin loading
+import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { 
   View, 
   StatusBar, 
@@ -10,7 +11,9 @@ import {
   Alert 
 } from 'react-native';
 import AuthForm from './F_components/Forms/AuthForm';
-import './F_components/firebase'; // Firebase config
+import './F_components/firebase';
+import { auth } from './F_components/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 import HomeScreen from './F_components/Users/homeScreen';
 import GuestHome from './F_components/Guests/guestHome';
 import CollectorHomeScreen from './F_components/Collectors/coltHome';
@@ -19,55 +22,98 @@ import { BinProvider, useBins } from './BinContext';
 import { removeSpecificKeys } from './clearCache';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-// Enhanced AuthenticatedApp component with full error handling
 const AuthenticatedApp = () => {
   const { user, getUserRole, logout, updateUser } = useAuth();
   const { initializeData, isLoading: binsLoading } = useBins();
-  const [isInitializing, setIsInitializing] = useState(true);
+  const [isInitializing, setIsInitializing] = useState(false);
   const [initError, setInitError] = useState(null);
+  
+  // FIXED: Add refs to prevent double initialization
+  const isInitializingRef = useRef(false);
+  const lastInitializedUserRef = useRef(null);
+  const hasInitializedRef = useRef(false);
 
-  // Initialize BinContext data when user is authenticated
-  useEffect(() => {
-    const initializeBinData = async () => {
-      if (user) {
-        try {
-          setIsInitializing(true);
-          setInitError(null);
-          
-          const userId = user.id || user._id || user.uid;
-          const userName = user.name || user.displayName || user.username;
-          const userRole = user.role || 'consumer';
-          
-          console.log('Initializing bin data for user:', { 
-            userId, 
-            userName, 
-            userRole,
-            userObject: user 
-          });
-          
-          // Validate required fields
-          if (!userId && !userName) {
-            throw new Error('User ID or username is required');
-          }
-          
-          await initializeData(userRole, userId, userName);
-          
-          console.log('Bin data initialization completed');
-        } catch (error) {
-          console.error('Error initializing bin data:', error);
-          setInitError(error.message);
-        } finally {
-          setIsInitializing(false);
-        }
-      } else {
-        setIsInitializing(false);
+
+  // FIXED: Stable initialization function with better controls
+  const initializeBinData = useCallback(async (forceInit = false) => {
+    if (!user) {
+      console.log('⏭️ No user available for bin initialization');
+      return;
+    }
+
+    const userId = user.id || user._id || user.uid;
+    const userName = user.name || user.displayName || user.username;
+    const userRole = user.role || 'consumer';
+
+    // FIXED: Prevent duplicate initialization for the same user
+    if (!forceInit) {
+      if (isInitializingRef.current) {
+        console.log('⏳ Bin initialization already in progress, skipping');
+        return;
       }
-    };
 
-    initializeBinData();
-  }, [user, initializeData]);
+      if (hasInitializedRef.current && lastInitializedUserRef.current === userId) {
+        console.log('✅ Bins already initialized for this user, skipping');
+        return;
+      }
+    }
 
-  // Handle logout with confirmation
+    try {
+      isInitializingRef.current = true;
+      setIsInitializing(true);
+      setInitError(null);
+      
+      console.log('🗂️ Initializing bin data for user:', { 
+        userId, 
+        userName, 
+        userRole,
+        force: forceInit
+      });
+      
+      if (!userId || !userName) {
+        throw new Error('User ID and username are required for bin initialization');
+      }
+      
+      await initializeData(userRole, userId, userName);
+      
+      // FIXED: Mark as initialized for this user
+      lastInitializedUserRef.current = userId;
+      hasInitializedRef.current = true;
+      
+      console.log('✅ Bin data initialization completed successfully');
+    } catch (error) {
+      console.error('💥 Error initializing bin data:', error);
+      setInitError(error.message);
+      hasInitializedRef.current = false; // Allow retry
+    } finally {
+      setIsInitializing(false);
+      isInitializingRef.current = false;
+    }
+  }, []); // Empty dependency array - we get all values as parameters
+
+  // FIXED: Only initialize when user changes or becomes available
+  useEffect(() => {
+    if (user) {
+      const currentUserId = user.id || user._id || user.uid;
+      
+      // Only initialize if this is a new user or first time
+      if (currentUserId && currentUserId !== lastInitializedUserRef.current) {
+        console.log('👤 New user detected, initializing bins:', currentUserId);
+        initializeBinData(false);
+      } else if (currentUserId && !hasInitializedRef.current) {
+        console.log('🔄 User available but not initialized, initializing bins');
+        initializeBinData(false);
+      }
+    } else {
+      // Reset when user logs out
+      lastInitializedUserRef.current = null;
+      hasInitializedRef.current = false;
+      isInitializingRef.current = false;
+      setIsInitializing(false);
+      setInitError(null);
+    }
+  }, [user?.id, user?.role]); // FIXED: Only depend on user ID and role
+
   const handleLogout = async () => {
     Alert.alert(
       'Confirm Logout',
@@ -79,10 +125,15 @@ const AuthenticatedApp = () => {
           style: 'destructive',
           onPress: async () => {
             try {
+              // FIXED: Reset initialization state on logout
+              lastInitializedUserRef.current = null;
+              hasInitializedRef.current = false;
+              isInitializingRef.current = false;
+              
               await logout();
-              console.log('User logged out successfully');
+              console.log('✅ User logged out successfully');
             } catch (error) {
-              console.error('Error during logout:', error);
+              console.error('💥 Error during logout:', error);
               Alert.alert('Logout Error', 'Failed to logout. Please try again.');
             }
           }
@@ -91,25 +142,13 @@ const AuthenticatedApp = () => {
     );
   };
 
-  // Retry initialization
   const handleRetryInit = async () => {
+    console.log('🔄 Retrying bin initialization...');
     setInitError(null);
-    setIsInitializing(true);
-    
-    const userId = user.id || user._id || user.uid;
-    const userName = user.name || user.displayName || user.username;
-    const userRole = user.role || 'consumer';
-    
-    try {
-      await initializeData(userRole, userId, userName);
-    } catch (error) {
-      setInitError(error.message);
-    } finally {
-      setIsInitializing(false);
-    }
+    hasInitializedRef.current = false; // Allow retry
+    await initializeBinData(true); // Force initialization
   };
 
-  // Handle role selection
   const handleRoleSelection = () => {
     Alert.alert(
       'Select Your Role',
@@ -121,6 +160,7 @@ const AuthenticatedApp = () => {
           onPress: async () => {
             try {
               await updateUser({ role: 'consumer' });
+              hasInitializedRef.current = false; // Re-initialize with new role
               Alert.alert('Success', 'Your role has been updated to Consumer');
             } catch (error) {
               Alert.alert('Error', 'Failed to update role. Please try again.');
@@ -132,6 +172,7 @@ const AuthenticatedApp = () => {
           onPress: async () => {
             try {
               await updateUser({ role: 'collector' });
+              hasInitializedRef.current = false; // Re-initialize with new role
               Alert.alert('Success', 'Your role has been updated to Collector');
             } catch (error) {
               Alert.alert('Error', 'Failed to update role. Please try again.');
@@ -159,21 +200,29 @@ const AuthenticatedApp = () => {
     );
   }
 
-  // Show loading while initializing
+  // FIXED: Show loading while initializing OR bins are loading
   if (isInitializing || binsLoading) {
     return (
+      <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#00C853" />
+        <Text style={styles.loadingText}>
+          {isInitializing ? 'Setting up your data...' : 'Loading bins...'}
+        </Text>
+        <Text style={styles.loadingSubText}>
+          {user?.role === 'collector' ? 'Preparing collector dashboard' : 'Preparing your bins'}
+        </Text>
+      </View>
     );
   }
 
   // Get user role and validate
   const userRole = getUserRole();
   
-  console.log('Rendering app for user role:', userRole, 'User ID:', user?.id);
+  console.log('🏠 Rendering app for user role:', userRole, 'User ID:', user?.id);
   
   // Enhanced role validation
   if (!userRole || !['consumer', 'collector'].includes(userRole)) {
-    console.warn('Invalid or missing user role:', userRole, 'User data:', user);
+    console.warn('⚠️ Invalid or missing user role:', userRole, 'User data:', user);
     return (
       <View style={styles.errorContainer}>
         <Text style={styles.errorIcon}>🔧</Text>
@@ -202,12 +251,14 @@ const AuthenticatedApp = () => {
   try {
     switch (userRole) {
       case 'consumer':
+        console.log('🏠 Rendering Consumer HomeScreen');
         return (
           <ErrorBoundary fallback={<ErrorFallback onLogout={handleLogout} role="Consumer" />}>
             <HomeScreen onLogout={logout} userData={user} />
           </ErrorBoundary>
         );
       case 'collector':
+        console.log('🚛 Rendering Collector HomeScreen');
         return (
           <ErrorBoundary fallback={<ErrorFallback onLogout={handleLogout} role="Collector" />}>
             <CollectorHomeScreen onLogout={logout} userData={user} />
@@ -229,7 +280,7 @@ const AuthenticatedApp = () => {
         );
     }
   } catch (error) {
-    console.error('Error in role-based navigation:', error);
+    console.error('💥 Error in role-based navigation:', error);
     return <ErrorFallback onLogout={handleLogout} error={error.message} />;
   }
 };
@@ -246,7 +297,7 @@ class ErrorBoundary extends React.Component {
   }
 
   componentDidCatch(error, errorInfo) {
-    console.error('Error Boundary caught an error:', error, errorInfo);
+    console.error('💥 Error Boundary caught an error:', error, errorInfo);
   }
 
   render() {
@@ -284,106 +335,104 @@ const ErrorFallback = ({ onLogout, role, error }) => (
 );
 
 const AuthWrapper = () => {
-  const { isAuthenticated, isLoading: authLoading, login } = useAuth(); // Move useAuth to top level
-  const [authType, setAuthType] = useState('login');
+  const { 
+    user, 
+    isAuthenticated, 
+    isLoading, 
+    hasInitialLoad,
+    getUserRole,
+    isFullyAuthenticated,
+    logout 
+  } = useAuth();
+  
+  const [authScreen, setAuthScreen] = useState('login');
   const [showGuestHome, setShowGuestHome] = useState(false);
 
-  console.log('AuthWrapper - isAuthenticated:', isAuthenticated, 'authLoading:', authLoading);
+  // CRITICAL: Enhanced authentication state logging
+  useEffect(() => {
+    console.log('🔍 AuthWrapper state:', {
+      hasUser: !!user,
+      isAuthenticated,
+      isLoading,
+      hasInitialLoad,
+      userRole: getUserRole(),
+      isFullyAuthenticated: isFullyAuthenticated(),
+      showGuestHome
+    });
+  }, [user, isAuthenticated, isLoading, hasInitialLoad, showGuestHome]);
 
-  // Show loading spinner while checking auth state
-  if (authLoading) {
+  // FIXED: Handle logout properly
+  const handleLogout = useCallback(async () => {
+    try {
+      console.log('🚪 Handling logout...');
+      setShowGuestHome(false);
+      setAuthScreen('login');
+      await logout();
+    } catch (error) {
+      console.error('💥 Logout error:', error);
+    }
+  }, [logout]);
+
+  // FIXED: Handle authentication state submission
+  const handleAuthSubmit = useCallback((userData) => {
+    console.log('✅ Authentication successful:', {
+      id: userData.id,
+      email: userData.email,
+      role: userData.role,
+      username: userData.username
+    });
+    
+    setShowGuestHome(false);
+    // The AuthProvider will handle the state update
+  }, []);
+
+  // FIXED: Toggle between login and register
+  const toggleAuthScreen = useCallback(() => {
+    setAuthScreen(prev => prev === 'login' ? 'register' : 'login');
+  }, []);
+
+  // FIXED: Handle guest mode
+  const handleShowGuestHome = useCallback(() => {
+    console.log('👤 Switching to guest mode');
+    setShowGuestHome(true);
+  }, []);
+
+  // CRITICAL: Show loading state while auth is initializing
+  if (isLoading || !hasInitialLoad) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" color="#00C853" />
-        <Text style={styles.loadingText}>Checking authentication...</Text>
+        <Text style={styles.loadingText}>Loading OSense...</Text>
+        <Text style={styles.loadingSubText}>Initializing your experience</Text>
       </View>
     );
   }
 
-  // If user is authenticated, show the main app
-  if (isAuthenticated) {
-    console.log('User is authenticated, rendering AuthenticatedApp');
-    return <AuthenticatedApp />;
-  }
-
-  // Handle authentication form actions
-  const toggleAuthType = () => {
-    setAuthType(authType === 'login' ? 'register' : 'login');
-  };
-
-  const handleShowGuestHome = () => {
-    setShowGuestHome(true);
-  };
-
-  const handleShowAuth = (type = 'login') => {
-    setAuthType(type);
-    setShowGuestHome(false);
-  };
-
-  // FIXED: Enhanced authentication success handler
-  const handleAuthSuccess = async (userData) => {
-    try {
-      console.log('Attempting to authenticate user:', userData);
-      
-      // Ensure userData has required fields with fallbacks
-      const processedUserData = {
-        id: userData.id || userData._id || userData.uid || Date.now().toString(),
-        name: userData.name || userData.displayName || userData.username || 'User',
-        email: userData.email || '',
-        role: userData.role || 'consumer', // Default to consumer if no role specified
-        createdAt: userData.createdAt || new Date().toISOString(),
-        ...userData, // Include any additional fields
-      };
-      
-      console.log('Processed user data:', processedUserData);
-      
-      const result = await login(processedUserData);
-      
-      if (result.success) {
-        setShowGuestHome(false);
-        console.log('Authentication successful! User should now navigate to main app.');
-        // The component will re-render and show AuthenticatedApp due to isAuthenticated becoming true
-      } else {
-        console.error('Authentication failed:', result.error);
-        Alert.alert(
-          'Login Failed', 
-          result.error || 'Please check your credentials and try again.',
-          [{ text: 'OK' }]
-        );
-      }
-    } catch (error) {
-      console.error('Error during authentication:', error);
-      Alert.alert(
-        'Login Error', 
-        'An unexpected error occurred. Please try again.',
-        [{ text: 'OK' }]
-      );
-    }
-  };
-
-  // Show guest home when requested
+  // CRITICAL: Show guest home if requested
   if (showGuestHome) {
     return (
-      <ErrorBoundary fallback={<ErrorFallback onLogout={() => setShowGuestHome(false)} />}>
-        <GuestHome
-          onShowAuth={handleShowAuth}
-          onAuthSuccess={handleAuthSuccess}
-        />
-      </ErrorBoundary>
+      <GuestHome 
+        onLogout={handleLogout}
+        isGuest={true}
+      />
     );
   }
 
-  // Show auth form by default when not authenticated
-  console.log('Showing auth form, type:', authType);
+  // CRITICAL: Only show authenticated screens if user is FULLY authenticated
+  if (isFullyAuthenticated()) {
+  console.log('🏠 User fully authenticated, rendering AuthenticatedApp');
+  return <AuthenticatedApp />;
+}
+
+  // CRITICAL: Show auth form for non-authenticated users
+  console.log('🔐 Showing authentication form, screen:', authScreen);
   return (
-    <ErrorBoundary fallback={<ErrorFallback onLogout={() => setAuthType('login')} />}>
-      <AuthForm
-        type={authType}
-        onSubmit={handleAuthSuccess}
-        toggleScreen={toggleAuthType}
-        onShowGuestHome={handleShowGuestHome}
-      />
-    </ErrorBoundary>
+    <AuthForm
+      type={authScreen}
+      onSubmit={handleAuthSubmit}
+      toggleScreen={toggleAuthScreen}
+      onShowGuestHome={handleShowGuestHome}
+    />
   );
 };
 
@@ -394,18 +443,32 @@ const App = () => {
   useEffect(() => {
     const initializeApp = async () => {
       try {
-        // Clear specific cache items on app startup
-        console.log('App starting up...');
+        console.log('🚀 App starting up...');
         // await removeSpecificKeys(['seenModal'])        
         setAppReady(true);
       } catch (error) {
-        console.error('Error initializing app:', error);
+        console.error('💥 Error initializing app:', error);
         setAppReady(true); // Continue even if initialization fails
       }
     };
 
     initializeApp();
   }, []);
+
+  useEffect(() => {
+      // Listen for authentication state changes
+      const unsubscribe = onAuthStateChanged(auth, (user) => {
+        if (user) {
+          console.log('✅ User authenticated:', user.uid);
+          // User is signed in, FCM can now work
+        } else {
+          console.log('❌ User not authenticated');
+          // User is signed out
+        }
+      });
+  
+      return unsubscribe; // Cleanup subscription
+    }, []);
 
   // Show splash screen while app is initializing
   if (!appReady) {
@@ -429,13 +492,12 @@ const App = () => {
                 backgroundColor="#ffffff"
                 translucent={false}
               />
-            <AuthWrapper />
-          </SafeAreaView>
-        </BinProvider>
-      </AuthProvider>
-    </ErrorBoundary>
+              <AuthWrapper />
+            </SafeAreaView>
+          </BinProvider>
+        </AuthProvider>
+      </ErrorBoundary>
     </GestureHandlerRootView>
-    
   );
 };
 

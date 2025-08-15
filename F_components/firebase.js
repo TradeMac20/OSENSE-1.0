@@ -16,6 +16,7 @@ export const auth = firebaseApp.auth();
 export const db = firebaseApp.firestore();
 
 
+
 // You can export other Firebase services similarly if you use them:
 // export const firestore = firebaseApp.firestore();
 // export const storage = firebaseApp.storage();

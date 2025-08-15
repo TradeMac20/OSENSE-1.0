@@ -1,35 +1,41 @@
-// Enhanced schedulePickupEnhanced.js - Complete solution with journey routing and conflict handling
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
-  StyleSheet,
   TouchableOpacity,
-  SafeAreaView,
-  StatusBar,
-  Alert,
   ScrollView,
   FlatList,
+  Alert,
   Modal,
   TextInput,
   Switch,
+  ActivityIndicator,
+  SafeAreaView,
   Dimensions,
-  ActivityIndicator
+  StatusBar,
+  StyleSheet
 } from 'react-native';
-import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
-import Icon from 'react-native-vector-icons/MaterialIcons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
+import Icon from 'react-native-vector-icons/MaterialIcons';
+import { moderateScale,scale,verticalScale } from 'react-native-size-matters';
+
+// Import FCM Service
+import FCMAPIService from '../../../services/fcmService'
+import  NotificationService, { setNavigationRef } from '../../../services/notificationService';
+
+
 import { useBins } from '../../../BinContext';
 import { useAuth } from '../../../AuthContext';
+
 
 const { width, height } = Dimensions.get('window');
 
 const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => {
   const { bins, refreshData } = useBins();
   const { user } = useAuth();
-  
+
   const [selectedBins, setSelectedBins] = useState([]);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [notes, setNotes] = useState('');
@@ -44,6 +50,21 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
   const [showJourneyModal, setShowJourneyModal] = useState(false);
   const [journeySchedule, setJourneySchedule] = useState(null);
   const [traceMapAvailable, setTraceMapAvailable] = useState(true);
+
+
+  // FCM Integration state
+  const [fcmInitialized, setFcmInitialized] = useState(false);
+  const [notificationStatus, setNotificationStatus] = useState('checking');
+  const [fcmError, setFcmError] = useState(null);
+  
+  // Initialize FCM service
+  const fcmService = useRef(null);
+
+  // useEffect(() => {
+  //   if (navigation) {
+  //     setNavigationRef(navigation);
+  //   }
+  // }, [navigation]);
   
   // Storage keys
   const SCHEDULES_STORAGE_KEY = '@collector_schedules';
@@ -53,6 +74,51 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
   
   const isInitialized = useRef(false);
   const maxBinsAllowed = 7;
+
+  
+
+  // Initialize FCM when component mounts
+  useEffect(() => {
+    const initializeFCM = async () => {
+      if (!user?.id) {
+        console.warn('⚠️ User ID not available for FCM initialization');
+        return;
+      }
+
+      try {
+        setNotificationStatus('initializing');
+        
+        const initialized = await NotificationService.initialize(user.id, 'collector');
+        
+        setFcmInitialized(initialized);
+        setNotificationStatus(initialized ? 'ready' : 'failed');
+        
+        if (initialized) {
+          fcmService.current = NotificationService.getFCMService();
+          // Set up message handlers
+          const handlers = NotificationService.setupMessageHandlers();
+          console.log('✅ FCM service initialized for collector:', user.id);
+          
+          // Store handlers for cleanup if needed
+          if (handlers) {
+            // You can store these for cleanup on unmount if needed
+          }
+        } else {
+          console.warn('⚠️ FCM service failed to initialize');
+          setFcmError('Failed to initialize push notifications');
+        }
+      } catch (error) {
+        console.error('❌ FCM initialization error:', error);
+        setNotificationStatus('failed');
+        setFcmError(error.message);
+      }
+    };
+
+    // Delay initialization slightly to ensure component is mounted
+    const timeoutId = setTimeout(initializeFCM, 1000);
+    
+    return () => clearTimeout(timeoutId);
+  }, [user?.id]);
 
   // Generate unique 12-digit schedule ID
   const generateScheduleId = useCallback(() => {
@@ -327,12 +393,14 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
     setShowConfirmModal(true);
   };
 
-  // Confirm and save schedule
+  // Enhanced confirmSchedulePickup with proper error handling
   const confirmSchedulePickup = async () => {
     setIsScheduling(true);
     
     try {
       const scheduleId = generateScheduleId();
+      
+      // Prepare schedule data with proper bin owner mapping
       const schedule = {
         id: scheduleId,
         collectorId: user.id,
@@ -364,63 +432,178 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
         routeOptimized: true
       };
 
-      // Save schedule
+      // Save schedule locally first
       await saveScheduleToStorage(schedule);
       
-      // Send notifications to bin owners
-      const notificationPromises = selectedBins.map(bin => 
-        Promise.all([
-          sendNotificationToUser(
-            bin.ownerId || bin.userId, 
-            bin.userName || bin.username || bin.user_name || bin.ownerName || 'Bin Owner', 
-            bin.location,
-            scheduleId
-          ),
-          sendPushNotification(
-            '🗑️ Waste Pickup Scheduled',
-            `Bin at ${bin.location} is scheduled for pickup ${urgentPickup ? 'today' : 'tomorrow'}`,
-            { scheduleId, binId: bin.binId, type: 'pickup_scheduled' }
-          ),
-          sendInAppNotification({
-            type: 'pickup_scheduled',
-            title: '🗑️ Waste Pickup Scheduled',
-            message: `Your bin at ${bin.location} is scheduled for pickup ${urgentPickup ? 'today' : 'tomorrow'}. Schedule ID: ${scheduleId.slice(-8)}`,
-            scheduleId,
-            binId: bin.binId,
-            isUrgent: urgentPickup
-          })
-        ])
-      );
+      // Send real-time notifications to bin owners via FCM
+      let notificationResult = { 
+        success: false, 
+        successfulNotifications: 0, 
+        failedNotifications: selectedBins.length, 
+        errors: [] 
+      };
       
-      await Promise.all(notificationPromises);
+      if (fcmInitialized && fcmService.current) {
+        try {
+          console.log('📤 Sending schedule notifications to bin owners...');
+          
+          // Prepare notification data for backend
+          const notificationData = {
+            scheduleId: scheduleId,
+            collectorId: user.id,
+            collectorName: user.userName || user.name || user.username,
+            bins: schedule.bins.map(bin => ({
+              id: bin.id,
+              binId: bin.binId,
+              location: bin.location,
+              ownerId: bin.ownerId,
+              ownerName: bin.ownerName
+            })),
+            scheduledDate: schedule.scheduledDate.toISOString(),
+            isUrgent: urgentPickup,
+            estimatedTime: estimatedTime
+          };
+          
+          // Validate that all bins have owner IDs before sending
+          const binsWithoutOwners = notificationData.bins.filter(bin => !bin.ownerId);
+          if (binsWithoutOwners.length > 0) {
+            console.warn('⚠️ Some bins missing owner IDs:', binsWithoutOwners);
+          }
+          
+          // Send notifications via FCM API
+          notificationResult = await fcmService.current.sendBinScheduleNotification(notificationData);
+          
+          console.log('✅ Notification results:', notificationResult);
+          
+        } catch (notificationError) {
+          console.error('❌ FCM notification failed:', notificationError);
+          setFcmError('FCM service not properly initialized');
+          notificationResult = {
+            success: false,
+            successfulNotifications: 0,
+            failedNotifications: selectedBins.length,
+            errors: [{ error: notificationError.message, type: 'service_error' }]
+          };
+        }
+      } else {
+        console.warn('⚠️ FCM not initialized, skipping real-time notifications');
+        notificationResult = {
+          success: false,
+          successfulNotifications: 0,
+          failedNotifications: selectedBins.length,
+          errors: [{ error: 'FCM service not available', type: 'service_unavailable' }]
+        };
+      }
+      
+      // Show success message with notification status
+      const successCount = notificationResult.successfulNotifications || 0;
+      const failedCount = notificationResult.failedNotifications || 0;
+      const totalBins = selectedBins.length;
+      
+      let alertMessage = `✅ Pickup Scheduled Successfully!
+
+📋 Schedule Details:
+• Schedule ID: #${scheduleId.slice(-8)}
+• Total Bins: ${totalBins}
+• Date: ${urgentPickup ? 'Today (Urgent)' : 'Tomorrow'}
+• Estimated Time: ${estimatedTime}
+
+📱 Notification Status:
+• Sent Successfully: ${successCount}
+• Failed: ${failedCount}`;
+      
+      if (failedCount > 0 && notificationResult.errors?.length > 0) {
+        alertMessage += `\n\n⚠️ Some notifications failed:`;
+        notificationResult.errors.slice(0, 3).forEach(error => {
+          alertMessage += `\n• ${error.binId || 'Unknown'}: ${error.error}`;
+        });
+        if (notificationResult.errors.length > 3) {
+          alertMessage += `\n• ... and ${notificationResult.errors.length - 3} more`;
+        }
+      }
+      
+      if (successCount === totalBins) {
+        alertMessage += `\n\n🎉 All bin owners have been notified!`;
+      } else if (successCount > 0) {
+        alertMessage += `\n\n📲 ${successCount} owners notified successfully.`;
+      } else if (!fcmInitialized) {
+        alertMessage += `\n\n📲 Notifications will be sent when network is available.`;
+      }
+      
+      const alertButtons = [
+        {
+          text: '📋 View Schedules',
+          onPress: () => {
+            setActiveTab('my-schedules');
+            resetForm();
+          }
+        },
+        {
+          text: 'OK',
+          onPress: resetForm
+        }
+      ];
+
+      // Add retry option if there were failures and FCM is available
+      if (failedCount > 0 && fcmInitialized && fcmService.current) {
+        alertButtons.unshift({
+          text: 'Retry Notifications',
+          onPress: async () => {
+            try {
+              const retryResult = await fcmService.current.sendBinScheduleNotification(notificationData);
+              Alert.alert(
+                'Notifications Retry', 
+                `Successfully sent ${retryResult.successfulNotifications || 0} notifications.`
+              );
+            } catch (retryError) {
+              Alert.alert(
+                'Retry Failed', 
+                'Notifications could not be sent. Bin owners will see updates when they open the app.'
+              );
+            }
+          }
+        });
+      }
+      
+      Alert.alert('Pickup Scheduled!', alertMessage, alertButtons);
       
       setIsScheduling(false);
       setShowConfirmModal(false);
       
-      Alert.alert(
-        '✅ Pickup Scheduled Successfully!',
-        `Pickup scheduled for ${selectedBins.length} bins.\nSchedule ID: ${scheduleId.slice(-8)}\n\n📱 Notifications sent to all bin owners.`,
-        [
-          {
-            text: '📋 View Schedules',
-            onPress: () => {
-              setActiveTab('my-schedules');
-              resetForm();
-            }
-          },
-          {
-            text: 'OK',
-            onPress: resetForm
-          }
-        ]
-      );
-      
     } catch (error) {
       setIsScheduling(false);
-      console.error('Error scheduling pickup:', error);
-      Alert.alert('Error', 'Failed to schedule pickup. Please try again.');
+      console.error('❌ Error scheduling pickup:', error);
+      Alert.alert(
+        'Scheduling Failed', 
+        'Failed to schedule pickup. Please check your connection and try again.\n\nError: ' + (error.message || 'Unknown error')
+      );
     }
   };
+
+  // Test FCM connection function - IMPROVED
+  const testFCMConnection = useCallback(async () => {
+    if (!fcmInitialized || !fcmService.current) {
+      Alert.alert('FCM Not Available', 'Push notification service is not available. Please check your internet connection and try again.');
+      return;
+    }
+
+    try {
+      setNotificationStatus('testing');
+      const testResult = await fcmService.current.sendTestNotification(user.id, 'collector');
+      
+      if (testResult?.success) {
+        setNotificationStatus('ready');
+        Alert.alert('✅ Test Successful', 'FCM service is working properly. You should receive a test notification shortly.');
+      } else {
+        setNotificationStatus('failed');
+        Alert.alert('❌ Test Failed', 'FCM service test failed. Notifications may not work properly.');
+      }
+    } catch (error) {
+      console.error('FCM test failed:', error);
+      setNotificationStatus('failed');
+      Alert.alert('❌ Test Error', `FCM test error: ${error.message}`);
+    }
+  }, [fcmInitialized, user.id]);
 
   // Find nearest road point
   const findNearestRoad = async (latitude, longitude) => {
@@ -469,11 +652,13 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
       return;
     }
 
-    const nearbyBins = bins
+    // Filter bins that are 86% full or above with valid coordinates
+    const fullBins = bins
       .filter(bin => {
         const lat = parseFloat(bin.latitude);
         const lng = parseFloat(bin.longitude);
-        return !isNaN(lat) && !isNaN(lng);
+        const fillPercentage = bin.fillPercentage || bin.fill_percentage || 0;
+        return !isNaN(lat) && !isNaN(lng) && fillPercentage >= 86;
       })
       .map(bin => {
         const distance = currentLocation ? calculateDistance(
@@ -486,12 +671,12 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
       })
       .sort((a, b) => a.distance - b.distance);
 
-    if (nearbyBins.length === 0) {
-      Alert.alert('No Valid Bins', 'No bins with valid coordinates found.');
+    if (fullBins.length === 0) {
+      Alert.alert('No Full Bins', 'No bins with 86%+ fill level found.');
       return;
     }
 
-    const candidateBins = nearbyBins.slice(0, maxBinsAllowed);
+    const candidateBins = fullBins.slice(0, maxBinsAllowed);
     const conflicts = await checkConflictingSchedules(candidateBins);
     
     if (conflicts.length > 0) {
@@ -501,20 +686,20 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
       );
       
       if (availableBins.length === 0) {
-        Alert.alert('All Nearby Bins Scheduled', 'All nearby bins are already scheduled for pickup.');
+        Alert.alert('All Full Bins Scheduled', 'All bins with 86%+ fill level are already scheduled for pickup.');
         return;
       }
       
       setSelectedBins(availableBins);
       Alert.alert(
-        '✅ Bins Auto-Selected',
-        `Selected ${availableBins.length} available bins. ${conflicts.length} bins were skipped due to existing schedules.`
+        '✅ Full Bins Auto-Selected',
+        `Selected ${availableBins.length} bins with 86%+ fill level. ${conflicts.length} bins were skipped due to existing schedules.`
       );
     } else {
       setSelectedBins(candidateBins);
       Alert.alert(
-        '✅ Bins Auto-Selected',
-        `Selected ${candidateBins.length} nearest bins.`
+        '✅ Full Bins Auto-Selected',
+        `Selected ${candidateBins.length} bins with 86%+ fill level.`
       );
     }
   }, [bins, currentLocation, calculateDistance, checkConflictingSchedules]);
@@ -653,10 +838,11 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
 
   // Marking completed schedules
 
+  // Enhanced markScheduleAsCompleted with FCM integration
   const markScheduleAsCompleted = useCallback(async (scheduleId) => {
     Alert.alert(
       'Mark as Completed',
-      'Are you sure you want to mark this schedule as completed? This action will notify all bin owners that their bins have been collected.',
+      'Are you sure you want to mark this schedule as completed? This will notify all bin owners that their bins have been collected.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -664,12 +850,14 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
           style: 'default',
           onPress: async () => {
             try {
+              const completedAt = new Date().toISOString();
+              
               const updatedSchedules = mySchedules.map(schedule =>
                 schedule.id === scheduleId
                   ? { 
                       ...schedule, 
                       status: 'completed', 
-                      completedAt: new Date().toISOString(),
+                      completedAt: completedAt,
                       completedBy: user.userName || user.name || user.username
                     }
                   : schedule
@@ -690,59 +878,75 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
               // Get the completed schedule for notifications
               const completedSchedule = updatedSchedules.find(s => s.id === scheduleId);
               
-              if (completedSchedule) {
-                // Send notifications to bin owners about completion
-                const notificationPromises = completedSchedule.bins.map(bin => 
-                  Promise.all([
-                    sendPushNotification(
-                      '✅ Waste Collection Completed',
-                      `Your bin at ${bin.location} has been collected successfully. Thank you!`,
-                      { 
-                        scheduleId: scheduleId, 
-                        binId: bin.binId, 
-                        type: 'pickup_completed',
-                        completedAt: new Date().toISOString()
-                      }
-                    ),
-                    sendInAppNotification({
-                      type: 'pickup_completed',
-                      title: '✅ Waste Collection Completed',
-                      message: `Your bin at ${bin.location} has been collected by ${completedSchedule.collectorName}. Collection completed at ${new Date().toLocaleTimeString()}. Thank you for using our service!`,
-                      scheduleId: scheduleId,
+              if (completedSchedule && completedSchedule.bins && fcmInitialized) {
+                try {
+                  // Send completion notifications via FCM
+                  const completionResult = await fcmService.sendPickupCompletionNotification({
+                    scheduleId: scheduleId,
+                    collectorName: completedSchedule.collectorName,
+                    bins: completedSchedule.bins.map(bin => ({
+                      id: bin.id,
                       binId: bin.binId,
-                      priority: 'high',
-                      completedAt: new Date().toISOString(),
-                      collectorName: completedSchedule.collectorName
-                    })
-                  ])
-                );
-                
-                await Promise.all(notificationPromises);
-                
-                Alert.alert(
-                  '✅ Schedule Completed!',
-                  `Schedule #${scheduleId.slice(-8)} has been marked as completed.\n\n📱 Notifications sent to all ${completedSchedule.bins.length} bin owners.\n\n📊 Collection Summary:\n• Bins collected: ${completedSchedule.totalBins}\n• Completed by: ${completedSchedule.collectorName}\n• Completion time: ${new Date().toLocaleString()}`,
-                  [
-                    {
-                      text: 'Generate Report',
-                      onPress: () => generateCompletionReport(completedSchedule)
-                    },
-                    { text: 'OK' }
-                  ]
-                );
+                      location: bin.location,
+                      ownerId: bin.ownerId,
+                      ownerName: bin.ownerName
+                    })),
+                    completedAt: completedAt
+                  });
+                  
+                  console.log('✅ Completion notifications sent:', completionResult);
+                  
+                  const successCount = completionResult.results?.length || 0;
+                  const failedCount = completionResult.errors?.length || 0;
+                  
+                  Alert.alert(
+                    '✅ Schedule Completed!',
+                    `Schedule #${scheduleId.slice(-8)} has been marked as completed.
+
+                      📊 Collection Summary:
+                      • Bins collected: ${completedSchedule.totalBins}
+                      • Completed by: ${completedSchedule.collectorName}
+                      • Completion time: ${new Date(completedAt).toLocaleString()}
+
+                      📱 Notification Status:
+                      • Owners notified: ${successCount}
+                      • Failed notifications: ${failedCount}
+
+                      ${successCount > 0 ? '🎉 Bin owners have been notified of the completion!' : ''}`,
+                    [
+                      {
+                        text: 'Generate Report',
+                        onPress: () => generateCompletionReport(completedSchedule)
+                      },
+                      { text: 'OK' }
+                    ]
+                  );
+                  
+                } catch (notificationError) {
+                  console.error('❌ Failed to send completion notifications:', notificationError);
+                  Alert.alert(
+                    '✅ Schedule Completed',
+                    `The schedule has been marked as completed successfully.
+                    
+                    ⚠️ However, completion notifications could not be sent to bin owners due to a network issue.`,
+                    [{ text: 'OK' }]
+                  );
+                }
               } else {
                 Alert.alert('✅ Schedule Completed', 'The schedule has been marked as completed successfully.');
               }
               
             } catch (error) {
-              console.error('Error marking schedule as completed:', error);
+              console.error('❌ Error marking schedule as completed:', error);
               Alert.alert('Error', 'Failed to mark schedule as completed. Please try again.');
             }
           }
         }
       ]
     );
-  }, [mySchedules, user, sendPushNotification, sendInAppNotification]);
+  }, [mySchedules, user, fcmService, fcmInitialized]);
+
+  
 
   // Delete schedule function (for cancelled schedules)
   const deleteSchedule = useCallback(async (scheduleId) => {
@@ -950,6 +1154,57 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
       ]
     );
   }, [mySchedules, user.id, sendInAppNotification]);
+
+  // FCM Status indicator component
+  const FCMStatusIndicator = () => (
+    <View style={styles.fcmStatusContainer}>
+      <View style={styles.fcmStatusRow}>
+        <View style={[
+          styles.fcmStatusDot, 
+          { backgroundColor: getFCMStatusColor() }
+        ]} />
+        <Text style={styles.fcmStatusText}>
+          {getFCMStatusText()}
+        </Text>
+        {(notificationStatus !== 'ready' && notificationStatus !== 'initializing') && (
+          <TouchableOpacity 
+            style={styles.fcmTestButton}
+            onPress={testFCMConnection}
+            disabled={notificationStatus === 'testing'}
+          >
+            <Text style={styles.fcmTestButtonText}>
+              {notificationStatus === 'testing' ? 'Testing...' : 'Test'}
+            </Text>
+          </TouchableOpacity>
+        )}
+      </View>
+      {fcmError && (
+        <Text style={styles.fcmErrorText}>
+          Error: {fcmError}
+        </Text>
+      )}
+    </View>
+  );
+
+  const getFCMStatusColor = () => {
+    switch (notificationStatus) {
+      case 'ready': return '#10b981';
+      case 'failed': return '#ef4444';
+      case 'testing': 
+      case 'initializing': return '#f59e0b';
+      default: return '#6b7280';
+    }
+  };
+
+  const getFCMStatusText = () => {
+    switch (notificationStatus) {
+      case 'ready': return 'Notifications Ready';
+      case 'failed': return 'Notifications Unavailable';
+      case 'testing': return 'Testing Connection...';
+      case 'initializing': return 'Initializing Notifications...';
+      default: return 'Checking Notifications...';
+    }
+  };
 
   // Render schedule item
   const renderScheduleItem = ({ item }) => (
@@ -1297,6 +1552,9 @@ const SchedulePickup = ({ goBack, navigateToMap, selectedBinsFromMap = [] }) => 
           </TouchableOpacity>
         )}
       </View>
+
+      {/* FCM Status Indicator */}
+      <FCMStatusIndicator />
 
       {/* Tab Navigation */}
       <View style={styles.tabContainer}>
@@ -2797,6 +3055,40 @@ const styles = StyleSheet.create({
     color: '#666',
     marginBottom: verticalScale(4),
   },
+  fcmStatusContainer: {
+    backgroundColor: '#f8f9fa',
+    paddingHorizontal: moderateScale(16),
+    paddingVertical: moderateScale(8),
+    borderBottomWidth: 1,
+    borderBottomColor: '#e5e7eb'
+  },
+  fcmStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  fcmStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 8
+  },
+  fcmStatusText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#6b7280'
+  },
+  fcmTestButton: {
+    backgroundColor: '#e5e7eb',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 4
+  },
+  fcmTestButtonText: {
+    fontSize: 11,
+    color: '#374151',
+    fontWeight: '500'
+  },
   stopStats: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -3022,7 +3314,7 @@ const styles = StyleSheet.create({
   },
   markCompleteText: {
     color: 'white',
-    fontSize: 12,
+    fontSize: scale(14),
     fontWeight: '500',
     marginLeft: 4,
   },
@@ -3118,6 +3410,46 @@ const styles = StyleSheet.create({
   bulkActionsContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
+  },
+  fcmStatusContainer: {
+    backgroundColor: '#f8f9fa',
+    paddingHorizontal: moderateScale(16),
+    paddingVertical: moderateScale(8),
+    borderBottomWidth: 1,
+    borderBottomColor: '#e5e7eb'
+  },
+  fcmStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between'
+  },
+  fcmStatusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    marginRight: 8
+  },
+  fcmStatusText: {
+    flex: 1,
+    fontSize: 12,
+    color: '#6b7280'
+  },
+  fcmTestButton: {
+    backgroundColor: '#e5e7eb',
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 4
+  },
+  fcmTestButtonText: {
+    fontSize: 11,
+    color: '#374151',
+    fontWeight: '500'
+  },
+  fcmErrorText: {
+    fontSize: 10,
+    color: '#ef4444',
+    marginTop: 4,
+    fontStyle: 'italic'
   },
   bulkDeleteButton: {
     flexDirection: 'row',

@@ -39,5 +39,9 @@ yarn-error.*
 # typescript
 *.tsbuildinfo
 
-
+#Others
+/Backend/
+app.config.js
+patches/
+google-services.json
 

@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Helper functions for authentication and authorization
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    function isValidUser() {
+      return isAuthenticated() && 
+             request.auth.uid != null && 
+             request.auth.uid.size() > 0;
+    }
+    
+    // Helper function to check if update is only sensor data
+    function isSensorDataUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+        .hasOnly(['fillLevel', 'fillPercentage', 'lastUpdated', 'timestamp', 'sensorData', 'batteryLevel', 'signalStrength','status',]);
+    }
+    
+    // User profile/authentication documents
+    match /users/{userId} {
+      allow read, write: if isAuthenticated() && isOwner(userId);
+      allow create: if isAuthenticated() && 
+                       isOwner(userId) && 
+                       request.auth.uid == resource.id;
+    }
+    
+    // Bins collection - Modified for easier sensor updates
+    match /bins/{binId} {
+      // All authenticated users can read bins
+      allow read: if isAuthenticated();
+      
+      // Allow unauthenticated reads for specific sensor data (optional)
+      // Uncomment if you want ESP32 to read without auth
+      allow read: if true;
+      
+      // Users can create bins
+      allow create: if isAuthenticated() && 
+                       isValidUser() &&
+                       request.resource.data.keys().hasAll(['binId', 'location', 'status', 'createdBy']) &&
+                       (request.resource.data.userId == request.auth.uid ||
+                        request.resource.data.authUserId == request.auth.uid);
+      
+      // Flexible update rules
+      allow update: if 
+        // Authenticated users (your app)
+        (isAuthenticated() && 
+         isValidUser() &&
+         (resource.data.userId == request.auth.uid ||
+          resource.data.authUserId == request.auth.uid ||
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'lastUpdated'])))
+        ||
+        // OR sensor data updates (for ESP32/microcontrollers)
+        isSensorDataUpdate()
+        ||
+        // OR if document has a specific binId that matches (for known sensors)
+        (resource.data.binId != null && 
+         request.resource.data.binId == resource.data.binId &&
+         isSensorDataUpdate());
+      
+      // Users can delete their own bins
+      allow delete: if isAuthenticated() && 
+                       isValidUser() &&
+                       (resource.data.userId == request.auth.uid ||
+                        resource.data.authUserId == request.auth.uid);
+    }
+    
+    // Alternative: Separate collection for sensor data (RECOMMENDED approach)
+    match /sensorData/{binId} {
+      // Allow reads for authenticated users
+      allow read: if isAuthenticated();
+      
+      // Allow sensor updates without authentication
+      allow write: if true; // Very permissive for sensors
+      
+      // OR more controlled approach:
+      // allow write: if request.resource.data.keys().hasAny(['fillLevel', 'fillPercentage', 'timestamp', 'batteryLevel']);
+    }
+    
+    // Bin readings collection
+    match /binReadings/{readingId} {
+      allow read: if isAuthenticated();
+      allow create: if true; // Allow sensors to create readings
+      allow update, delete: if isAuthenticated() && 
+                              isValidUser() &&
+                              (resource.data.userId == request.auth.uid ||
+                               resource.data.binId != null); // Allow updates if binId exists
+    }
+    
+    // Optional: API keys collection for controlled sensor access
+    match /apiKeys/{keyId} {
+      allow read, write: if false; // Only server-side access
+    }
+    
+    // Development/testing rules
+    match /debug/{document} {
+      allow read, write: if true; // Very permissive for testing
+    }
+    
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

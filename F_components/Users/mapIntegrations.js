@@ -16,14 +16,18 @@ import { scale, verticalScale, moderateScale } from 'react-native-size-matters';
 import Icon from 'react-native-vector-icons/MaterialIcons';
 import { useBins } from '../../BinContext';
 import { useAuth } from '../../AuthContext';
+import Geolocation from '@react-native-community/geolocation';
+import * as Location from 'expo-location';
 
 const { width, height } = Dimensions.get('window');
 
 const IntegratedBinManagementSystem = ({ goBack, userData }) => {
-  const [activeTab, setActiveTab] = useState('register');
+  const [activeTab, setActiveTab] = useState('manage');
   const [selectedBin, setSelectedBin] = useState(null);
   const [showBinDetails, setShowBinDetails] = useState(false);
   const [isInitialized, setIsInitialized] = useState(false);
+  const [isGettingLocation, setIsGettingLocation] = useState(false);
+  const [tabKey, setTabKey] = useState(0);
   
   // Get context functions and state
   const {
@@ -121,6 +125,58 @@ const IntegratedBinManagementSystem = ({ goBack, userData }) => {
     return bins; // Fallback - show all bins
   };
 
+
+  const getCurrentLocation = async () => {
+  setIsGettingLocation(true);
+  
+  try {
+    // Request permissions
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    
+    if (status !== 'granted') {
+      setIsGettingLocation(false);
+      Alert.alert(
+        'Permission Required',
+        'Please grant location permission to use this feature.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Open Settings', onPress: () => Location.requestForegroundPermissionsAsync() }
+        ]
+      );
+      return;
+    }
+
+    // Get current location
+    const location = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.High,
+      timeout: 10000,
+    });
+
+    const { latitude, longitude } = location.coords;
+    setBinData({
+      ...binData,
+      latitude: latitude.toString(),
+      longitude: longitude.toString()
+    });
+    
+    setIsGettingLocation(false);
+    Alert.alert('Success', 'Location captured successfully!');
+    
+  } catch (error) {
+    console.error('Location error:', error);
+    setIsGettingLocation(false);
+    
+    let errorMessage = 'Unable to get your current location.';
+    if (error.code === 'E_LOCATION_TIMEOUT') {
+      errorMessage = 'Location request timed out. Please try again.';
+    } else if (error.code === 'E_LOCATION_UNAVAILABLE') {
+      errorMessage = 'Location services are not available. Please enable GPS.';
+    }
+    
+    Alert.alert('Location Error', errorMessage);
+  }
+};
+
   const getCurrentStats = () => {
     const currentBins = getCurrentBins();
     const total = currentBins.length;
@@ -135,6 +191,12 @@ const IntegratedBinManagementSystem = ({ goBack, userData }) => {
     const longitude = parseFloat(lng);
     if (isNaN(latitude) || isNaN(longitude)) return false;
     return latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180;
+  };
+
+    const handleTabChange = (newTab) => {
+    setActiveTab(newTab);
+    // Force re-render of ScrollView
+    setTabKey(prev => prev + 1);
   };
 
   const handleRegisterBin = async () => {
@@ -346,28 +408,48 @@ const IntegratedBinManagementSystem = ({ goBack, userData }) => {
         </View>
 
         <View style={styles.inputGroup}>
-          <Text style={styles.label}>Latitude * (e.g., 5.6037)</Text>
-          <TextInput
-            style={styles.input}
-            value={binData.latitude}
-            onChangeText={(text) => setBinData({ ...binData, latitude: text })}
-            placeholder="Enter latitude coordinates"
-            placeholderTextColor={'#999'}
-            keyboardType="numeric"
-          />
-        </View>
-
-        <View style={styles.inputGroup}>
-          <Text style={styles.label}>Longitude * (e.g., -0.1870)</Text>
-          <TextInput
-            style={styles.input}
-            value={binData.longitude}
-            onChangeText={(text) => setBinData({ ...binData, longitude: text })}
-            placeholder="Enter longitude coordinates"
-            placeholderTextColor={'#999'}
-            keyboardType="numeric"
-          />
-        </View>
+  <Text style={styles.label}>Location Coordinates *</Text>
+  <View style={styles.locationInputContainer}>
+    <View style={styles.coordinateInputs}>
+      <View style={styles.coordinateInput}>
+        <Text style={styles.coordinateLabel}>Latitude</Text>
+        <TextInput
+          style={styles.coordinateField}
+          value={binData.latitude}
+          onChangeText={(text) => setBinData({ ...binData, latitude: text })}
+          placeholder="5.6037"
+          placeholderTextColor={'#999'}
+          keyboardType="numeric"
+        />
+      </View>
+      <View style={styles.coordinateInput}>
+        <Text style={styles.coordinateLabel}>Longitude</Text>
+        <TextInput
+          style={styles.coordinateField}
+          value={binData.longitude}
+          onChangeText={(text) => setBinData({ ...binData, longitude: text })}
+          placeholder="-0.1870"
+          placeholderTextColor={'#999'}
+          keyboardType="numeric"
+        />
+      </View>
+      </View>
+        <TouchableOpacity
+          style={[styles.gpsButton, isGettingLocation && styles.gpsButtonDisabled]}
+          onPress={isGettingLocation ? null : getCurrentLocation}
+          disabled={isGettingLocation}
+        >
+          {isGettingLocation ? (
+            <ActivityIndicator size="small" color="#fff" />
+          ) : (
+            <Icon name="my-location" size={moderateScale(12)} color="#fff" />
+          )}
+        </TouchableOpacity>
+      </View>
+        <Text style={styles.locationHint}>
+          Tap the GPS button to automatically fill with your current location
+        </Text>
+      </View>
 
         <View style={styles.inputGroup}>
           <Text style={styles.label}>Bin Type</Text>
@@ -411,41 +493,49 @@ const IntegratedBinManagementSystem = ({ goBack, userData }) => {
   );
 
   const renderManageTab = () => {
-    const currentBins = getCurrentBins();
-    const currentStats = getCurrentStats();
+  const currentBins = getCurrentBins();
+  const currentStats = getCurrentStats();
 
-    return (
-      <ScrollView style={styles.tabContent} showsVerticalScrollIndicator={false}>
-        {renderUserInfo()}
-        
-        {/* Add refresh button */}
-        <TouchableOpacity style={styles.refreshButton} onPress={handleRefresh} disabled={isLoading}>
-          <Icon name="refresh" size={moderateScale(20)} color="#00c853" />
-          <Text style={styles.refreshButtonText}>
-            {isLoading ? 'Refreshing...' : 'Refresh Data'}
+  return (
+    <ScrollView 
+      key={`manage-${tabKey}`} 
+      style={styles.tabContent} 
+      showsVerticalScrollIndicator={false}
+      contentContainerStyle={styles.scrollContent} 
+      nestedScrollEnabled={true} 
+      onContentSizeChange={() => {}} 
+    >
+      {renderUserInfo()}
+      
+      {/* Add refresh button */}
+      <TouchableOpacity style={styles.refreshButton} onPress={handleRefresh} disabled={isLoading}>
+        <Icon name="refresh" size={moderateScale(20)} color="#00c853" />
+        <Text style={styles.refreshButtonText}>
+          {isLoading ? 'Refreshing...' : 'Refresh Data'}
+        </Text>
+      </TouchableOpacity>
+      
+  
+      <View style={styles.statsCard}>
+        <View style={styles.statItem}>
+          <Text style={styles.statNumber}>{currentStats.total}</Text>
+          <Text style={styles.statLabel}>
+            {userRole === 'consumer' ? 'My Bins' : 'Total Bins'}
           </Text>
-        </TouchableOpacity>
-        
-        <View style={styles.statsCard}>
-          <View style={styles.statItem}>
-            <Text style={styles.statNumber}>{currentStats.total}</Text>
-            <Text style={styles.statLabel}>
-              {userRole === 'consumer' ? 'My Bins' : 'Total Bins'}
-            </Text>
-          </View>
-          <View style={styles.statItem}>
-            <Text style={styles.statNumber}>{currentStats.active}</Text>
-            <Text style={styles.statLabel}>Active</Text>
-          </View>
-          <View style={styles.statItem}>
-            <Text style={styles.statNumber}>{currentStats.inactive || 0}</Text>
-            <Text style={styles.statLabel}>Inactive</Text>
-          </View>
         </View>
+        <View style={styles.statItem}>
+          <Text style={styles.statNumber}>{currentStats.active}</Text>
+          <Text style={styles.statLabel}>Active</Text>
+        </View>
+        <View style={styles.statItem}>
+          <Text style={styles.statNumber}>{currentStats.inactive || 0}</Text>
+          <Text style={styles.statLabel}>Inactive</Text>
+        </View>
+      </View>
 
-        {currentBins.length === 0 ? (
-          <View style={styles.emptyState}>
-            <Icon name="delete-outline" size={moderateScale(64)} color="#ccc" />
+      {currentBins.length === 0 ? (
+        <View style={styles.emptyState}>
+          <Icon name="delete-outline" size={moderateScale(64)} color="#ccc" />
             <Text style={styles.emptyStateText}>
               {userRole === 'consumer' ? 'No bins registered yet' : 'No bins found'}
             </Text>
@@ -455,85 +545,85 @@ const IntegratedBinManagementSystem = ({ goBack, userData }) => {
                 : 'Users haven\'t registered any bins yet'
               }
             </Text>
+        </View>
+      ) : (
+        <View style={styles.binsContainer}>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>
+              {userRole === 'consumer' ? 'My Bins' : 'All Registered Bins'}
+            </Text>
+            <Text style={styles.binCount}>
+              {currentBins.length} bin{currentBins.length !== 1 ? 's' : ''}
+            </Text>
           </View>
-        ) : (
-          <View style={styles.binsContainer}>
-            <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>
-                {userRole === 'consumer' ? 'My Bins' : 'All Registered Bins'}
-              </Text>
-              <Text style={styles.binCount}>
-                {currentBins.length} bin{currentBins.length !== 1 ? 's' : ''}
-              </Text>
-            </View>
-            
-            {currentBins.map((bin) => (
-              <View key={bin.id || bin._id} style={styles.binCard}>
-                <View style={styles.binHeader}>
-                  <View style={styles.binInfo}>
-                    <Text style={styles.binId}>{bin.binId}</Text>
-                    <Text style={styles.binLocation}>{bin.location}</Text>
-                    {userRole === 'collector' && (bin.userName || bin.createdBy) && (
-                      <Text style={styles.binOwner}>
-                        Owner: {bin.userName || bin.createdBy}
-                      </Text>
-                    )}
-                  </View>
-                  <View style={styles.binStatusBadge}>
-                    <View style={[
-                      styles.statusIndicator,
-                      { backgroundColor: bin.status === 'Active' ? '#00c853' : '#ff9800' }
-                    ]} />
-                    <Text style={styles.statusText}>{bin.status || 'Active'}</Text>
-                  </View>
-                </View>
-                
-                <View style={styles.binDetails}>
-                  <Text style={styles.binDetail}>Capacity: {bin.capacity}L</Text>
-                  <Text style={styles.binDetail}>Type: {bin.type}</Text>
-                  <Text style={styles.binDetail}>
-                    Registered: {bin.registeredDate?.toDate ? 
-                      bin.registeredDate.toDate().toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric'
-                      }) : 
-                      (bin.registeredDate ? new Date(bin.registeredDate).toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric'
-                      }) : 'N/A')
-                    }
-                  </Text>
-                </View>
-                
-                <View style={styles.binActions}>
-                  <TouchableOpacity
-                    style={styles.actionButton}
-                    onPress={() => showBinDetailsModal(bin)}
-                  >
-                    <Icon name="visibility" size={moderateScale(20)} color="#00c853" />
-                    <Text style={styles.actionButtonText}>View</Text>
-                  </TouchableOpacity>
-                  
-                  {/* Only show delete button to bin owners */}
-                  {(userRole === 'consumer' || bin.userId === (currentUser?.id || currentUser?.uid)) && (
-                    <TouchableOpacity
-                      style={[styles.actionButton, styles.deleteActionButton]}
-                      onPress={() => handleDeleteBin(bin.id || bin._id)}
-                    >
-                      <Icon name="delete" size={moderateScale(20)} color="#f44336" />
-                      <Text style={[styles.actionButtonText, styles.deleteActionText]}>Delete</Text>
-                    </TouchableOpacity>
+          
+          {currentBins.map((bin) => (
+            <View key={bin.id || bin._id} style={styles.binCard}>
+              <View style={styles.binHeader}>
+                <View style={styles.binInfo}>
+                  <Text style={styles.binId}>{bin.binId}</Text>
+                  <Text style={styles.binLocation}>{bin.location}</Text>
+                  {userRole === 'collector' && (bin.userName || bin.createdBy) && (
+                    <Text style={styles.binOwner}>
+                      Owner: {bin.userName || bin.createdBy}
+                    </Text>
                   )}
                 </View>
+                <View style={styles.binStatusBadge}>
+                  <View style={[
+                    styles.statusIndicator,
+                    { backgroundColor: bin.status === 'Active' ? '#00c853' : '#ff9800' }
+                  ]} />
+                  <Text style={styles.statusText}>{bin.status || 'Active'}</Text>
+                </View>
               </View>
-            ))}
-          </View>
-        )}
-      </ScrollView>
-    );
-  };
+              
+              <View style={styles.binDetails}>
+                <Text style={styles.binDetail}>Capacity: {bin.capacity}L</Text>
+                <Text style={styles.binDetail}>Type: {bin.type}</Text>
+                <Text style={styles.binDetail}>
+                  Registered: {bin.registeredDate?.toDate ? 
+                    bin.registeredDate.toDate().toLocaleDateString('en-US', {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric'
+                    }) : 
+                    (bin.registeredDate ? new Date(bin.registeredDate).toLocaleDateString('en-US', {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric'
+                    }) : 'N/A')
+                  }
+                </Text>
+              </View>
+              
+              <View style={styles.binActions}>
+                <TouchableOpacity
+                  style={styles.actionButton}
+                  onPress={() => showBinDetailsModal(bin)}
+                >
+                  <Icon name="visibility" size={moderateScale(20)} color="#00c853" />
+                  <Text style={styles.actionButtonText}>View</Text>
+                </TouchableOpacity>
+                
+                {/* Only show delete button to bin owners */}
+                {(userRole === 'consumer' || bin.userId === (currentUser?.id || currentUser?.uid)) && (
+                  <TouchableOpacity
+                    style={[styles.actionButton, styles.deleteActionButton]}
+                    onPress={() => handleDeleteBin(bin.id || bin._id)}
+                  >
+                    <Icon name="delete" size={moderateScale(20)} color="#f44336" />
+                    <Text style={[styles.actionButtonText, styles.deleteActionText]}>Delete</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            </View>
+          ))}
+        </View>
+      )}
+    </ScrollView>
+  );
+};
 
   const renderBinDetailsModal = () => (
     <Modal
@@ -681,37 +771,38 @@ const IntegratedBinManagementSystem = ({ goBack, userData }) => {
         </TouchableOpacity>
         <Text style={styles.title}>Bin Management</Text>
       </View>
-
+      
       <View style={styles.tabContainer}>
-        <TouchableOpacity
-          style={[styles.tab, activeTab === 'manage' && styles.activeTab]}
-          onPress={() => setActiveTab('manage')}
-        >
-          <Icon 
-            name="manage-search" 
-            size={moderateScale(20)} 
-            color={activeTab === 'manage' ? '#fff' : '#666'} 
-          />
-          <Text style={[styles.tabText, activeTab === 'manage' && styles.activeTabText]}>
-            {userRole === 'consumer' ? 'My Bins' : 'All Bins'}
-          </Text>
-        </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[styles.tab, activeTab === 'register' && styles.activeTab]}
-          onPress={() => setActiveTab('register')}
-        >
-          <Icon 
-            name="add-circle" 
-            size={moderateScale(20)} 
-            color={activeTab === 'register' ? '#fff' : '#666'} 
-          />
-          <Text style={[styles.tabText, activeTab === 'register' && styles.activeTabText]}>
-            Register Bins
-          </Text>
-        </TouchableOpacity>
-        
+      <TouchableOpacity
+        style={[styles.tab, activeTab === 'manage' && styles.activeTab]}
+        onPress={() => handleTabChange('manage')}
+      >
+        <Icon 
+          name="manage-search" 
+          size={moderateScale(20)} 
+          color={activeTab === 'manage' ? '#fff' : '#666'} 
+        />
+        <Text style={[styles.tabText, activeTab === 'manage' && styles.activeTabText]}>
+          {userRole === 'consumer' ? 'My Bins' : 'All Bins'}
+        </Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={[styles.tab, activeTab === 'register' && styles.activeTab]}
+        onPress={() => handleTabChange('register')}
+      >
+        <Icon 
+          name="add-circle" 
+          size={moderateScale(20)} 
+          color={activeTab === 'register' ? '#fff' : '#666'} 
+        />
+        <Text style={[styles.tabText, activeTab === 'register' && styles.activeTabText]}>
+          Register Bins
+        </Text>
+      </TouchableOpacity>
       </View>
+
 
       {activeTab === 'register' && renderRegisterTab()}
       {activeTab === 'manage' && renderManageTab()}
@@ -884,7 +975,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
   },
   
-  // Add missing styles that are referenced but not defined
+  
   typeSelector: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -1250,6 +1341,85 @@ const styles = StyleSheet.create({
       fontSize: moderateScale(16),
       color: '#666',
       marginTop: verticalScale(15),
+    },
+    locationInputContainer: {
+      backgroundColor: '#f8f9fa',
+      borderRadius: moderateScale(12),
+      padding: moderateScale(16),
+      borderWidth: 1,
+      borderColor: '#e0e0e0',
+      position: 'relative',
+    },
+
+    coordinateInputs: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      marginBottom: moderateScale(8),
+    },
+
+    coordinateInput: {
+      flex: 1,
+      marginHorizontal: moderateScale(4),
+    },
+
+    coordinateLabel: {
+      fontSize: moderateScale(12),
+      fontWeight: '600',
+      color: '#666',
+      marginBottom: moderateScale(4),
+    },
+
+    coordinateField: {
+      backgroundColor: '#fff',
+      borderRadius: moderateScale(8),
+      paddingHorizontal: moderateScale(12),
+      paddingVertical: moderateScale(10),
+      fontSize: moderateScale(14),
+      color: '#333',
+      borderWidth: 1,
+      borderColor: '#ddd',
+    },
+
+    gpsButton: {
+      position: 'absolute',
+      top: moderateScale(2),
+      right: moderateScale(8),
+      backgroundColor: '#00c853',
+      borderRadius: moderateScale(8),
+      padding: moderateScale(10),
+      justifyContent: 'center',
+      alignItems: 'center',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.1,
+      shadowRadius: 4,
+      elevation: 3,
+    },
+
+    gpsButtonDisabled: {
+      backgroundColor: '#ccc',
+    },
+
+    locationHint: {
+      fontSize: moderateScale(11),
+      color: '#666',
+      fontStyle: 'italic',
+      marginTop: moderateScale(4),
+    },
+    scrollContent: {
+      flexGrow: 1,
+      paddingBottom: moderateScale(20), // Ensure bottom padding
+    },
+
+    tabContent: {
+      flex: 1,
+      backgroundColor: '#fff',
+    },
+
+    // Also ensure your main container has proper flex
+    container: {
+      flex: 1,
+      backgroundColor: '#fff',
     },
 });
 

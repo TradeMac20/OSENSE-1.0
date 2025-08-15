@@ -18,7 +18,7 @@ export const register = async (userData) => { // userData should contain {uid, u
     return response.data;
   } catch (error) {
     console.error('Error during registration:', error.response?.data || error.message);
-    //throw error;
+    throw error;
   }
 };
 
@@ -29,6 +29,6 @@ export const login = async (idToken) => { // Expects an ID token, not {email, pa
     return response.data;
   } catch (error) {
     console.error('Error during login:', error.response?.data || error.message);
-    //throw error;
+    throw error;
   }
 };

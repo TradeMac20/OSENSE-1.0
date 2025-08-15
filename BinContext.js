@@ -651,18 +651,31 @@ export const BinProvider = ({ children }) => {
     }
 
     try {
+      // Ensure we have proper user identification
+      const userId = binData.userId || 'anonymous';
+      const createdBy = binData.createdBy || 'Anonymous User';
+      
+      const binDataToSubmit = {
+        binId: binData.binId,
+        location: binData.location,
+        capacity: parseFloat(binData.capacity) || 100,
+        latitude: parseFloat(binData.latitude),
+        longitude: parseFloat(binData.longitude),
+        type: binData.type || 'General',
+        userId: userId,
+        createdBy: createdBy,
+        registeredDate: new Date().toISOString(),
+        status: 'Active',
+        fillLevel: 0,
+        fillPercentage: 0,
+        lastUpdated: new Date().toISOString(),
+      };
+
       let newBin;
       
       if (useFirestore) {
         try {
-          newBin = await firestoreHelpers.addBin({
-            binId: binData.binId,
-            location: binData.location,
-            capacity: parseFloat(binData.capacity) || 100,
-            latitude: parseFloat(binData.latitude),
-            longitude: parseFloat(binData.longitude),
-            type: binData.type || 'General',
-          });
+          newBin = await firestoreHelpers.addBin(binDataToSubmit);
         } catch (firestoreError) {
           console.log('Firestore add failed, falling back to API:', firestoreError.message);
           setUseFirestore(false);
@@ -672,14 +685,7 @@ export const BinProvider = ({ children }) => {
       if (!useFirestore || !newBin) {
         const response = await apiCall('/bins/createBins', {
           method: 'POST',
-          body: JSON.stringify({
-            binId: binData.binId,
-            location: binData.location,
-            capacity: parseFloat(binData.capacity) || 100,
-            latitude: parseFloat(binData.latitude),
-            longitude: parseFloat(binData.longitude),
-            type: binData.type || 'General',
-          }),
+          body: JSON.stringify(binDataToSubmit),
         });
 
         if (response.success) {
@@ -696,6 +702,13 @@ export const BinProvider = ({ children }) => {
       if (newBin) {
         // Update local state immediately
         setBins(prevBins => [newBin, ...prevBins]);
+        
+        // Update stats
+        setStats(prevStats => ({
+          total: prevStats.total + 1,
+          active: prevStats.active + 1,
+          inactive: prevStats.inactive
+        }));
         
         // Clear cache to force refresh
         await AsyncStorage.removeItem(STORAGE_KEYS.ALL_BINS);

@@ -11,14 +11,17 @@ import Icon from 'react-native-vector-icons/Ionicons';
 import WelcomeModal from '../Screens/WelcomeModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { auth } from '../firebase';
-import { register, login } from '../api/auth';
+//import { register, login } from '../api/auth';
+import { useAuth } from '../../AuthContext';
 
 const AuthForm = ({ type = 'login', onSubmit, toggleScreen, onShowGuestHome }) => {
+  const { login, register } = useAuth()
+
   const [showModal, setShowModal] = useState(false);
   const [showEmailVerification, setShowEmailVerification] = useState(false);
   const [isCheckingVerification, setIsCheckingVerification] = useState(false);
   const [verificationEmailSent, setVerificationEmailSent] = useState(false);
-  const [registrationData, setRegistrationData] = useState(null); // Store registration data
+  const [registrationData, setRegistrationData] = useState(null); 
   const isLogin = type === 'login';
   const appLogo = require('./oSense_profile.png');
 

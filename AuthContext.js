@@ -1,13 +1,11 @@
-// AuthContext.js - FIXED VERSION with proper registration handling
-import React, { createContext, useContext, useState, useEffect } from 'react';
+// AuthContext.js - FIXED VERSION - Properly retrieves roles from Firestore
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import firestore from '@react-native-firebase/firestore';
 import auth from '@react-native-firebase/auth';
 
-// Create Auth Context
 const AuthContext = createContext();
 
-// Custom hook to use the AuthContext
 export const useAuth = () => {
   const context = useContext(AuthContext);
   if (!context) {
@@ -16,55 +14,125 @@ export const useAuth = () => {
   return context;
 };
 
-// AuthProvider Component
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [hasInitialLoad, setHasInitialLoad] = useState(false);
+  
+  // FIXED: Enhanced refs and state management
+  const isLoadingUserRef = useRef(false);
+  const currentUserIdRef = useRef(null);
+  const authStateProcessedRef = useRef(false);
+  const authInitializedRef = useRef(false);
 
-  // Storage keys
   const USER_DATA_KEY = '@user_data';
   const AUTH_TOKEN_KEY = '@auth_token';
 
- // Initialize Firebase auth listener with registration handling
+  // FIXED: Enhanced Firebase auth listener with proper sequencing
   useEffect(() => {
-    const unsubscribe = auth().onAuthStateChanged(async (firebaseUser) => {
-      console.log('🔥 Firebase auth state changed:', firebaseUser?.uid, 'emailVerified:', firebaseUser?.emailVerified);
+    let unsubscribe;
+    
+    const initializeAuth = () => {
+      console.log('🔥 Initializing Firebase Auth listener...');
       
-      if (firebaseUser) {
-        if (firebaseUser.emailVerified) {
-          // Only reload if this is a different user or first load
-          if (!hasInitialLoad || !user || user.id !== firebaseUser.uid) {
-            console.log('✅ User is verified, loading full user data');
+      unsubscribe = auth().onAuthStateChanged(async (firebaseUser) => {
+        console.log('🔥 Firebase auth state changed:', {
+          uid: firebaseUser?.uid,
+          email: firebaseUser?.email,
+          emailVerified: firebaseUser?.emailVerified,
+          isAnonymous: firebaseUser?.isAnonymous,
+          authInitialized: authInitializedRef.current
+        });
+        
+        // CRITICAL: Mark auth as initialized after first call
+        if (!authInitializedRef.current) {
+          authInitializedRef.current = true;
+          console.log('✅ Auth system initialized');
+        }
+        
+        // FIXED: Prevent processing the same user state multiple times
+        const currentUserId = firebaseUser?.uid || null;
+        if (authStateProcessedRef.current && currentUserIdRef.current === currentUserId) {
+          console.log('⏭️ Same auth state already processed, skipping');
+          return;
+        }
+
+        // FIXED: Prevent concurrent loading operations
+        if (isLoadingUserRef.current) {
+          console.log('⏳ Auth operation already in progress, queuing...');
+          // Wait a bit and try again if still loading
+          setTimeout(() => {
+            if (!isLoadingUserRef.current) {
+              console.log('🔄 Retrying auth state change processing');
+              // Process this state change again
+            }
+          }, 1000);
+          return;
+        }
+        
+        if (firebaseUser) {
+          console.log('👤 Firebase user found:', firebaseUser.uid);
+          
+          // CRITICAL: Only proceed if email is verified
+          if (firebaseUser.emailVerified) {
+            console.log('✅ User email is verified, loading full profile from Firestore');
+            currentUserIdRef.current = firebaseUser.uid;
+            authStateProcessedRef.current = true;
+            // CRITICAL: Always load from Firestore to get the correct role
             await loadUserFromFirestore(firebaseUser.uid);
-            setHasInitialLoad(true);
           } else {
-            console.log('✅ User already loaded, skipping reload');
+            console.log('⏳ User email NOT verified, not authenticating');
+            // Don't authenticate unverified users
+            currentUserIdRef.current = null;
+            authStateProcessedRef.current = true;
+            setUser(null);
+            setIsAuthenticated(false);
             setIsLoading(false);
           }
         } else {
-          console.log('⏳ User exists but email not verified yet');
-          setUser(null);
-          setIsAuthenticated(false);
-          setIsLoading(false);
+          console.log('👤 No Firebase user, clearing auth state');
+          currentUserIdRef.current = null;
+          authStateProcessedRef.current = false;
+          await handleSignOut(false); // false = don't sign out from Firebase
+        }
+        
+        if (!hasInitialLoad) {
           setHasInitialLoad(true);
         }
-      } else {
-        console.log('👤 No Firebase user, signing out');
-        await handleSignOut();
-        setHasInitialLoad(true);
-      }
-    });
+      });
+    };
 
-    return unsubscribe;
+    // Initialize auth listener
+    initializeAuth();
+
+    // Cleanup function
+    return () => {
+      if (unsubscribe) {
+        console.log('🧹 Cleaning up auth listener');
+        unsubscribe();
+      }
+    };
   }, []); 
 
-  // Load user data from Firestore - ENHANCED ERROR HANDLING
+  // FIXED: Enhanced user loading with better error handling and state management
   const loadUserFromFirestore = async (userId) => {
+    // CRITICAL: Prevent concurrent loading
+    if (isLoadingUserRef.current) {
+      console.log('⏳ loadUserFromFirestore already in progress for:', userId);
+      return;
+    }
+
+    if (!userId) {
+      console.log('❌ No userId provided to loadUserFromFirestore');
+      setIsLoading(false);
+      return;
+    }
+
     try {
+      isLoadingUserRef.current = true;
       setIsLoading(true);
-      console.log('📊 Loading user from Firestore:', userId);
+      console.log('📊 Loading user from Firestore collection "users" with ID:', userId);
       
       const userDoc = await firestore()
         .collection('users')
@@ -73,14 +141,46 @@ export const AuthProvider = ({ children }) => {
 
       if (userDoc.exists) {
         const firestoreData = userDoc.data();
-        console.log('📋 Firestore user data loaded:', {
+        console.log('📋 Firestore user data found:', {
           hasData: !!firestoreData,
           username: firestoreData?.username,
           email: firestoreData?.email,
-          role: firestoreData?.role
+          role: firestoreData?.role,
+          profileComplete: firestoreData?.profileComplete,
+          allFields: Object.keys(firestoreData || {})
         });
 
-        // Enhanced field mapping with better fallbacks
+        // CRITICAL: Use the exact role from Firestore - no fallbacks or defaults
+        let userRole = firestoreData.role;
+        
+        if (!userRole) {
+          console.warn('⚠️ No role found in Firestore document! Available fields:', Object.keys(firestoreData || {}));
+          
+          // Only as absolute last resort, try to infer from profile data
+          if (firestoreData.collectorProfile) {
+            userRole = 'collector';
+            console.log('🔧 Role inferred as collector from collectorProfile field');
+            
+            // Update Firestore with the inferred role
+            await firestore()
+              .collection('users')
+              .doc(userId)
+              .update({ role: 'collector' });
+          } else {
+            userRole = 'consumer';
+            console.log('🔧 Role defaulted to consumer - will update Firestore');
+            
+            // Update Firestore with the default role
+            await firestore()
+              .collection('users')
+              .doc(userId)
+              .update({ role: 'consumer' });
+          }
+        } else {
+          console.log('✅ Role found in Firestore:', userRole);
+        }
+
+        // FIXED: Enhanced field mapping with comprehensive user object
         const completeUser = {
           // Primary identifiers
           id: userId,
@@ -96,9 +196,9 @@ export const AuthProvider = ({ children }) => {
           email: firestoreData.email || '',
           profileImage: firestoreData.profileImage || null,
           
-          // User status and role
-          role: firestoreData.role || 'consumer',
-          isActive: firestoreData.isActive !== false, // Default to true
+          // CRITICAL: Use the role from Firestore (this is the fix!)
+          role: userRole,
+          isActive: firestoreData.isActive !== false,
           profileComplete: firestoreData.profileComplete || false,
           
           // Timestamps
@@ -106,41 +206,60 @@ export const AuthProvider = ({ children }) => {
           lastLoginAt: firestoreData.lastLoginAt?.toDate?.()?.toISOString() || firestoreData.lastLoginAt,
           lastLogin: new Date().toISOString(),
           
-          // Profile-specific data
-          collectorProfile: firestoreData.collectorProfile || null,
-          consumerProfile: firestoreData.consumerProfile || null,
+          // FIXED: Properly handle collector profile based on actual role
+          collectorProfile: userRole === 'collector' ? {
+            collectorId: firestoreData.collectorProfile?.collectorId || `COL-${new Date().getFullYear()}-${Math.random().toString(36).substr(2, 3).toUpperCase()}`,
+            availability: firestoreData.collectorProfile?.availability || 'Available',
+            rating: firestoreData.collectorProfile?.rating || 0,
+            completedJobs: firestoreData.collectorProfile?.completedJobs || 0,
+            todayCollections: firestoreData.collectorProfile?.todayCollections || 0,
+            weeklyCollections: firestoreData.collectorProfile?.weeklyCollections || 0,
+            currentRoute: firestoreData.collectorProfile?.currentRoute || {
+              name: 'No active route',
+              remainingLocations: 0,
+              estimatedCompletion: 'N/A'
+            },
+            serviceArea: firestoreData.collectorProfile?.serviceArea || null,
+            vehicleType: firestoreData.collectorProfile?.vehicleType || null,
+            ...firestoreData.collectorProfile
+          } : null,
+          
+          // Consumer profile for non-collectors
+          consumerProfile: userRole === 'consumer' ? (firestoreData.consumerProfile || {}) : null,
           
           // Keep all other Firestore fields for compatibility
           ...firestoreData,
           
-          // Ensure our processed fields take precedence
+          // CRITICAL: Ensure our processed fields take precedence
           id: userId,
-          username: firestoreData.username || firestoreData.userName || firestoreData.name || firestoreData.displayName || 'User',
-          email: firestoreData.email || '',
+          role: userRole, // Make sure role is not overridden
         };
 
-        console.log('✅ Enhanced user object created:', {
+        console.log('✅ Complete user object created with CORRECT role:', {
           id: completeUser.id,
           username: completeUser.username,
-          name: completeUser.name,
           email: completeUser.email,
-          role: completeUser.role
+          role: completeUser.role,
+          hasCollectorProfile: !!completeUser.collectorProfile,
+          profileComplete: completeUser.profileComplete
         });
 
-        // Save to AsyncStorage for offline access
-        await saveUserToStorage(completeUser);
-        
-        // Update context state
-        setUser(completeUser);
-        setIsAuthenticated(true);
-        
-        // Update last login in Firestore
+        // Update last login timestamp
         await firestore()
           .collection('users')
           .doc(userId)
           .update({
             lastLoginAt: firestore.FieldValue.serverTimestamp(),
           });
+
+        // Save to AsyncStorage
+        await saveUserToStorage(completeUser);
+        
+        // CRITICAL: Set state in the correct order to prevent race conditions
+        setUser(completeUser);
+        setIsAuthenticated(true);
+        
+        console.log('✅ User authentication completed successfully with role:', completeUser.role);
           
       } else {
         console.log('❌ User document not found in Firestore for ID:', userId);
@@ -153,24 +272,34 @@ export const AuthProvider = ({ children }) => {
       await loadUserFromStorage();
     } finally {
       setIsLoading(false);
+      isLoadingUserRef.current = false; // CRITICAL: Reset loading flag
     }
   };
 
-  // Handle sign out
-  const handleSignOut = async () => {
+  // FIXED: Enhanced sign out with optional Firebase logout
+  const handleSignOut = async (signOutFromFirebase = true) => {
     try {
+      console.log('👋 Handling sign out, Firebase logout:', signOutFromFirebase);
+      
+      if (signOutFromFirebase) {
+        await auth().signOut();
+      }
+      
       await clearUserData();
       setUser(null);
       setIsAuthenticated(false);
       setIsLoading(false);
-      console.log('👋 User signed out');
+      isLoadingUserRef.current = false;
+      authStateProcessedRef.current = false;
+      currentUserIdRef.current = null;
+      
+      console.log('✅ Sign out completed');
     } catch (error) {
       console.error('💥 Error during sign out:', error);
       setIsLoading(false);
     }
   };
 
-  // Load user data from AsyncStorage (fallback)
   const loadUserFromStorage = async () => {
     try {
       console.log('💾 Loading user from AsyncStorage (fallback)...');
@@ -183,17 +312,17 @@ export const AuthProvider = ({ children }) => {
       if (userData) {
         const parsedUser = JSON.parse(userData);
         
-        // Validate user data structure
         if (parsedUser && (parsedUser.id || parsedUser._id || parsedUser.uid)) {
-          setUser(parsedUser);
-          setIsAuthenticated(true);
-          console.log('✅ User loaded from AsyncStorage:', {
-            id: parsedUser.id || parsedUser._id || parsedUser.uid,
-            name: parsedUser.name,
-            username: parsedUser.username,
-            email: parsedUser.email,
-            role: parsedUser.role
-          });
+          // FIXED: Validate that the user data is still valid
+          const firebaseUser = auth().currentUser;
+          if (firebaseUser && firebaseUser.uid === parsedUser.id && firebaseUser.emailVerified) {
+            // CRITICAL: Even from storage, refresh from Firestore to get latest role
+            console.log('🔄 User in storage, but refreshing from Firestore for latest data...');
+            await loadUserFromFirestore(parsedUser.id);
+          } else {
+            console.log('❌ Stored user data invalid or user not verified, clearing...');
+            await clearUserData();
+          }
         } else {
           console.log('❌ Invalid user data in storage, clearing...');
           await clearUserData();
@@ -207,7 +336,6 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Save user data to AsyncStorage
   const saveUserToStorage = async (userData, token = null) => {
     try {
       const savePromises = [
@@ -219,14 +347,13 @@ export const AuthProvider = ({ children }) => {
       }
       
       await Promise.all(savePromises);
-      console.log('💾 User saved to AsyncStorage');
+      console.log('💾 User saved to AsyncStorage with role:', userData.role);
     } catch (error) {
       console.error('💥 Error saving user to AsyncStorage:', error);
       throw new Error('Failed to save user data');
     }
   };
 
-  // Clear user data from storage
   const clearUserData = async () => {
     try {
       await Promise.all([
@@ -239,129 +366,146 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // FIXED Login function - handles both direct calls and user data objects
-  const login = async (emailOrUserData, password = null) => {
+  // FIXED: Completely rewritten login method - ALWAYS fetch from Firestore
+  const login = async (idTokenOrUserData, password = null) => {
     try {      
-      // Check if first parameter is user data object (from successful Firebase auth)
-      if (typeof emailOrUserData === 'object' && emailOrUserData.id) {
-        console.log('🔐 Direct login with user data object:', emailOrUserData);
-        
-        // This is a user data object, authenticate directly
-        const userData = emailOrUserData;
-        
-        // Save to storage and update state
-        await saveUserToStorage(userData);
-        setUser(userData);
-        setIsAuthenticated(true);
-        
-        console.log('✅ Direct login successful');
-        return { success: true, user: userData };
+      // REMOVED: Direct login with user data object - this was the problem!
+      // We should NEVER trust user data passed directly, always fetch from Firestore
+      
+      if (typeof idTokenOrUserData === 'string' && !password) {
+        console.log('🔐 Login with ID token (from verification flow)');
+        // This is an ID token from Firebase auth
+        // The auth state listener will handle the actual user loading from Firestore
+        return { success: true };
       }
       
-      // Traditional email/password login
-      console.log('🔐 Attempting login with email:', emailOrUserData);
+      if (typeof idTokenOrUserData === 'string' && password) {
+        console.log('🔐 Attempting email/password login:', idTokenOrUserData);
+        
+        // CRITICAL: Don't set loading here, let the auth state listener handle it
+        const userCredential = await auth().signInWithEmailAndPassword(idTokenOrUserData, password);
+        
+        console.log('✅ Firebase login successful, auth listener will load user from Firestore');
+        return { success: true };
+      }
       
-      // Sign in with Firebase Auth (this will trigger onAuthStateChanged)
-     const userCredential = await auth().signInWithEmailAndPassword(emailOrUserData, password);
+      // If it's an object, it's likely from a verification flow
+      if (typeof idTokenOrUserData === 'object' && idTokenOrUserData.id) {
+        console.log('🔐 Login with user data object - will fetch fresh data from Firestore');
+        
+        // CRITICAL: Don't use the provided user data, always fetch from Firestore
+        // The auth state listener should handle this, but we can trigger it manually
+        await loadUserFromFirestore(idTokenOrUserData.id);
+        
+        return { success: true };
+      }
       
-      console.log('✅ Firebase login successful');
-      return { success: true };
+      throw new Error('Invalid login parameters');
       
     } catch (error) {
       console.error('💥 Error during login:', error);
       setIsLoading(false);
-      return { success: false, error: error.message };
+      
+      let errorMessage = 'Login failed. ';
+      
+      switch (error.code) {
+        case 'auth/user-not-found':
+          errorMessage = 'No account found with this email address.';
+          break;
+        case 'auth/wrong-password':
+          errorMessage = 'Incorrect password. Please try again.';
+          break;
+        case 'auth/invalid-email':
+          errorMessage = 'Please enter a valid email address.';
+          break;
+        case 'auth/user-disabled':
+          errorMessage = 'This account has been disabled. Please contact support.';
+          break;
+        case 'auth/too-many-requests':
+          errorMessage = 'Too many failed attempts. Please try again later.';
+          break;
+        default:
+          errorMessage += error.message || 'Please try again.';
+      }
+      
+      return { success: false, error: errorMessage };
     }
   };
 
-  // Register function (with Firebase Auth) - FIXED
+  // FIXED: Enhanced registration method
   const register = async (userData) => {
     try {
-      console.log('📝 Attempting registration with user data:', userData);
+      console.log('📝 Backend registration for verified user:', userData.uid);
       setIsLoading(true);
       
-      // Check if this is a backend registration call (after email verification)
-      if (userData.uid) {
-        console.log('🔄 Backend registration for verified user:', userData.uid);
+      if (!userData.uid) {
+        throw new Error('No user ID provided for registration');
+      }
+      
+      const firestoreUserData = {
+        email: userData.email,
+        username: userData.username || userData.name || 'User',
+        name: userData.name || userData.username || 'User',
+        role: userData.role || 'consumer', // CRITICAL: Set role here
+        isActive: true,
+        profileComplete: false,
+        createdAt: firestore.FieldValue.serverTimestamp(),
+        lastLoginAt: firestore.FieldValue.serverTimestamp(),
+        profileImage: null,
         
-        // Create Firestore document with complete user data
-        const firestoreUserData = {
-          email: userData.email,
-          username: userData.username || userData.name || 'User',
-          name: userData.name || userData.username || 'User',
-          role: userData.role || 'consumer',
-          isActive: true,
-          profileComplete: false,
-          createdAt: firestore.FieldValue.serverTimestamp(),
-          lastLoginAt: firestore.FieldValue.serverTimestamp(),
-          profileImage: null,
-          
-          // Add collector profile if role is collector
-          ...(userData.role === 'collector' && {
-            collectorProfile: {
-              collectorId: `COL-${new Date().getFullYear()}-${Math.random().toString(36).substr(2, 3).toUpperCase()}`,
-              availability: 'Available',
-              rating: 0,
-              completedJobs: 0,
-              todayCollections: 0,
-              weeklyCollections: 0,
-              currentRoute: {
-                name: 'No active route',
-                remainingLocations: 0,
-                estimatedCompletion: 'N/A'
-              },
-              serviceArea: null,
-              vehicleType: null
-            }
-          })
-        };
+        ...(userData.role === 'collector' && {
+          collectorProfile: {
+            collectorId: `COL-${new Date().getFullYear()}-${Math.random().toString(36).substr(2, 3).toUpperCase()}`,
+            availability: 'Available',
+            rating: 0,
+            completedJobs: 0,
+            todayCollections: 0,
+            weeklyCollections: 0,
+            currentRoute: {
+              name: 'No active route',
+              remainingLocations: 0,
+              estimatedCompletion: 'N/A'
+            },
+            serviceArea: null,
+            vehicleType: null
+          }
+        })
+      };
 
-        // Save to Firestore
-        await firestore()
-          .collection('users')
-          .doc(userData.uid)
-          .set(firestoreUserData);
+      await firestore()
+        .collection('users')
+        .doc(userData.uid)
+        .set(firestoreUserData);
 
-        console.log('✅ User registered successfully in Firestore');
-        setIsLoading(false);
-        return { success: true };
-      }
-      
-      // Traditional registration with email/password (shouldn't be called from AuthForm anymore)
-      console.log('⚠️ Traditional registration called - this should be handled in AuthForm');
-      
-      // Create Firebase Auth user
-      const userCredential = await auth().createUserWithEmailAndPassword(
-        userData.email, 
-        userData.password
-      );
-
-      // Update display name
-      if (userData.username || userData.name) {
-        await userCredential.user.updateProfile({
-          displayName: userData.username || userData.name
-        });
-      }
-
-      console.log('✅ Firebase user created, awaiting email verification');
+      console.log('✅ User registered successfully in Firestore with role:', userData.role);
       setIsLoading(false);
-      return { success: true, requiresVerification: true };
+      return { success: true };
       
     } catch (error) {
       console.error('💥 Registration error:', error);
       setIsLoading(false);
-      return { success: false, error: error.message };
+      
+      let errorMessage = 'Registration failed. ';
+      
+      switch (error.code) {
+        case 'permission-denied':
+          errorMessage = 'Permission denied. Please contact support.';
+          break;
+        case 'unavailable':
+          errorMessage = 'Service temporarily unavailable. Please try again.';
+          break;
+        default:
+          errorMessage += error.message || 'Please try again.';
+      }
+      
+      return { success: false, error: errorMessage };
     }
   };
 
-  // Logout function
   const logout = async () => {
     try {
       console.log('👋 Logging out user:', user?.name);
-      
-      // Sign out from Firebase Auth (this will trigger onAuthStateChanged)
       await auth().signOut();
-      
       console.log('✅ Logout successful');
       return { success: true };
     } catch (error) {
@@ -370,7 +514,6 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Update user function (updates both Firestore and local state)
   const updateUser = async (updateData) => {
     try {
       if (!user?.id) {
@@ -379,7 +522,6 @@ export const AuthProvider = ({ children }) => {
       
       console.log('🔄 Updating user with data:', updateData);
       
-      // Update in Firestore
       await firestore()
         .collection('users')
         .doc(user.id)
@@ -388,28 +530,17 @@ export const AuthProvider = ({ children }) => {
           lastLoginAt: firestore.FieldValue.serverTimestamp(),
         });
 
-      // Update local state
-      const updatedUser = { 
-        ...user, 
-        ...updateData,
-        lastUpdated: new Date().toISOString()
-      };
+      // CRITICAL: After updating, reload from Firestore to get fresh data
+      await loadUserFromFirestore(user.id);
       
-      // Save to AsyncStorage
-      await saveUserToStorage(updatedUser);
-      
-      // Update state
-      setUser(updatedUser);
-      
-      console.log('✅ User updated successfully');
-      return { success: true, user: updatedUser };
+      console.log('✅ User updated successfully and reloaded from Firestore');
+      return { success: true, user: user };
     } catch (error) {
       console.error('💥 Error updating user:', error);
       return { success: false, error: error.message };
     }
   };
 
-  // Refresh user data from Firestore
   const refreshUser = async () => {
     try {
       if (!user?.id) {
@@ -426,17 +557,14 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Check if user has specific role
   const hasRole = (role) => {
     return user?.role === role;
   };
 
-  // Check if user has any of the specified roles
   const hasAnyRole = (roles) => {
     return roles.includes(user?.role);
   };
 
-  // Get authentication token
   const getAuthToken = async () => {
     try {
       return await AsyncStorage.getItem(AUTH_TOKEN_KEY);
@@ -449,12 +577,12 @@ export const AuthProvider = ({ children }) => {
   const getFirebaseToken = async () => {
     try {
       const currentUser = auth().currentUser;
-      if (currentUser) {
-        const token = await currentUser.getIdToken(true); // Force refresh
+      if (currentUser && currentUser.emailVerified) {
+        const token = await currentUser.getIdToken(true);
         console.log('🔑 Firebase token retrieved successfully');
         return token;
       } else {
-        console.warn('⚠️ No authenticated user found');
+        console.warn('⚠️ No authenticated/verified user found');
         return null;
       }
     } catch (error) {
@@ -463,23 +591,26 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Context value with all methods and state
+  // CRITICAL: Only show as authenticated if we have both Firebase auth AND email verification
+  const isUserAuthenticated = () => {
+    const firebaseUser = auth().currentUser;
+    return !!(isAuthenticated && user && firebaseUser?.emailVerified);
+  };
+
   const contextValue = {
-    // State
     user,
-    isAuthenticated,
+    isAuthenticated: isUserAuthenticated(), // FIXED: Use computed authentication state
     isLoading,
+    hasInitialLoad,
     
-    // Core authentication methods
     login,
     logout,
     register,
     updateUser,
     refreshUser,
     
-    // Utility methods
     getUserId: () => user?.id || user?._id || user?.uid,
-    getUserName: () => user?.name || user?.displayName || user?.username,
+    getUserName: () => user?.name || user?.displayName || user?.username || user?.userName,
     getUserRole: () => user?.role || 'consumer',
     getUserEmail: () => user?.email,
     getAuthToken,
@@ -487,37 +618,32 @@ export const AuthProvider = ({ children }) => {
     hasRole,
     hasAnyRole,
     
-    // User info getters with fallbacks
     getDisplayName: () => {
-      return user?.displayName || user?.name || user?.username || 'User';
+      return user?.displayName || user?.name || user?.username || user?.userName || 'User';
     },
     
-    // Enhanced user info getter
     getUserInfo: () => {
       if (!user) return null;
       
       return {
         id: user.id || user.uid || user._id,
-        username: user.username || user.displayName || user.name || 'User',
+        username: user.username || user.displayName || user.name || user.userName || 'User',
         email: user.email || '',
         role: user.role || 'consumer',
         profileImage: user.profileImage || null,
-        displayName: user.displayName || user.username || user.name || 'User',
+        displayName: user.displayName || user.username || user.name || user.userName || 'User',
         profileComplete: user.profileComplete || false,
-        isActive: user.isActive !== false, // Default to true unless explicitly false
+        isActive: user.isActive !== false,
         createdAt: user.createdAt,
         lastLoginAt: user.lastLoginAt
       };
     },
 
-    // Method to ensure user data consistency
     validateAndSyncUser: async () => {
       try {
         if (!user?.id) return { success: false, error: 'No user logged in' };
         
         console.log('🔍 Validating and syncing user data...');
-        
-        // Refresh from Firestore to get latest data
         const result = await refreshUser();
         
         if (result.success) {
@@ -543,11 +669,16 @@ export const AuthProvider = ({ children }) => {
     isCollector: () => user?.role === 'collector',
     isAdmin: () => user?.role === 'admin',
     
-    // User status
     isNewUser: () => user?.isNewUser === true,
     getCreatedAt: () => user?.createdAt,
     getLastLogin: () => user?.lastLogin,
     getLastUpdated: () => user?.lastUpdated,
+    
+    // CRITICAL: Helper to check if user is fully authenticated
+    isFullyAuthenticated: () => {
+      const firebaseUser = auth().currentUser;
+      return !!(user && isAuthenticated && firebaseUser?.emailVerified && authInitializedRef.current);
+    }
   };
 
   return (

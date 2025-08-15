@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-netinfo/netinfo';
+import FCMAPIService from '../../../services/fcmService';
 
 class ScheduleService {
   constructor() {
